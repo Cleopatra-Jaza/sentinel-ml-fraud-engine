@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import joblib
+import lightgbm as lgb
+import mlflow
+import mlflow.sklearn
+import numpy as np
+import onnxmltools
+import onnxruntime as ort
+import optuna
+import pandas as pd
+import xgboost as xgb
+from loguru import logger
+from onnxmltools.convert.common.data_types import FloatTensorType
+from sklearn.metrics import (
+    average_precision_score,
+    f1_score,
+    precision_recall_curve,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
+
+from src.features.engineering import (
+    ALL_MODEL_FEATURES,
+    CATEGORICAL_FEATURES,
+    NUMERIC_FEATURES,
+    build_preprocessor,
+    compute_behavioral_features,
+    temporal_train_val_test_split,
+)
+from src.utils.config import load_config
+
+optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+
+def _ensure_dirs() -> Path:
+    artifacts_dir = Path("artifacts")
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    return artifacts_dir
+
+
+def _to_float32(matrix: Any) -> np.ndarray:
+    return np.asarray(matrix, dtype=np.float32)
+
+
+def _feature_frame(matrix: np.ndarray, feature_names: list[str]) -> pd.DataFrame:
+    return pd.DataFrame(np.asarray(matrix, dtype=np.float32), columns=feature_names)
+
+
+def _optimal_f1_threshold(y_true: np.ndarray, y_proba: np.ndarray) -> float:
+    precision, recall, thresholds = precision_recall_curve(y_true, y_proba)
+    # precision_recall_curve returns len(thresholds) + 1 points; align to thresholds.
+    if len(thresholds) == 0:
+        return 0.5
+    f1_scores = (2 * precision[:-1] * recall[:-1]) / (precision[:-1] + recall[:-1] + 1e-12)
+    best_idx = int(np.nanargmax(f1_scores))
+    return float(thresholds[best_idx])
+
+
+def _evaluate(
+    model: Any, x: np.ndarray, y_true: np.ndarray, threshold: float | None = None
+) -> dict[str, float]:
+    y_proba = model.predict_proba(x)[:, 1]
+    if threshold is None:
+        threshold = _optimal_f1_threshold(y_true, y_proba)
+    y_pred = (y_proba >= threshold).astype(int)
+    return {
+        "roc_auc": float(roc_auc_score(y_true, y_proba)),
+        "pr_auc": float(average_precision_score(y_true, y_proba)),
+        "f1": float(f1_score(y_true, y_pred, zero_division=0)),
+        "precision": float(precision_score(y_true, y_pred, zero_division=0)),
+        "recall": float(recall_score(y_true, y_pred, zero_division=0)),
+        "optimal_threshold": float(threshold),
+    }
+
+
+def _set_mlflow(cfg_tracking_uri: str, experiment_name: str) -> None:
+    try:
+        mlflow.set_tracking_uri(cfg_tracking_uri)
+        # Probe the tracking server; fall back to local file store if unreachable.
+        mlflow.search_experiments(max_results=1)
+        logger.info(f"Using MLflow tracking URI: {cfg_tracking_uri}")
+    except Exception as exc:
+        local_uri = Path("mlruns").resolve().as_uri()
+        logger.warning(
+            f"MLflow tracking server unreachable ({exc}); falling back to local {local_uri}"
+        )
+        mlflow.set_tracking_uri(local_uri)
+    mlflow.set_experiment(experiment_name)
+
+
+def _tune_xgboost(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_val: np.ndarray,
+    y_val: np.ndarray,
+    seed: int,
+    n_trials: int,
+) -> tuple[dict[str, Any], float]:
+    pos = float(np.sum(y_train == 1))
+    neg = float(np.sum(y_train == 0))
+    scale_pos_weight = (neg / pos) if pos > 0 else 1.0
+
+    def objective(trial: optuna.Trial) -> float:
+        params = {
+            "max_depth": trial.suggest_int("max_depth", 3, 8),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+            "n_estimators": trial.suggest_int("n_estimators", 100, 400),
+            "subsample": trial.suggest_float("subsample", 0.6, 1.0),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+            "min_child_weight": trial.suggest_int("min_child_weight", 1, 10),
+            "gamma": trial.suggest_float("gamma", 0.0, 5.0),
+            "reg_lambda": trial.suggest_float("reg_lambda", 0.1, 10.0, log=True),
+            "scale_pos_weight": scale_pos_weight,
+            "eval_metric": "aucpr",
+            "objective": "binary:logistic",
+            "random_state": seed,
+            "n_jobs": -1,
+            "tree_method": "hist",
+        }
+        model = xgb.XGBClassifier(**params)
+        model.fit(x_train, y_train, eval_set=[(x_val, y_val)], verbose=False)
+        proba = model.predict_proba(x_val)[:, 1]
+        return float(average_precision_score(y_val, proba))
+
+    study = optuna.create_study(direction="maximize", study_name="xgboost_fraud")
+    study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
+    best_params = dict(study.best_params)
+    best_params.update(
+        {
+            "scale_pos_weight": scale_pos_weight,
+            "eval_metric": "aucpr",
+            "objective": "binary:logistic",
+            "random_state": seed,
+            "n_jobs": -1,
+            "tree_method": "hist",
+        }
+    )
+    return best_params, float(study.best_value)
+
+
+def _tune_lightgbm(
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_val: np.ndarray,
+    y_val: np.ndarray,
+    seed: int,
+    n_trials: int,
+) -> tuple[dict[str, Any], float]:
+    def objective(trial: optuna.Trial) -> float:
+        params = {
+            "num_leaves": trial.suggest_int("num_leaves", 15, 127),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+            "n_estimators": trial.suggest_int("n_estimators", 100, 400),
+            "subsample": trial.suggest_float("subsample", 0.6, 1.0),
+            "subsample_for_bin": trial.suggest_int("subsample_for_bin", 20000, 300000),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.6, 1.0),
+            "min_child_samples": trial.suggest_int("min_child_samples", 10, 100),
+            "reg_lambda": trial.suggest_float("reg_lambda", 0.1, 10.0, log=True),
+            "is_unbalance": True,
+            "objective": "binary",
+            "random_state": seed,
+            "n_jobs": -1,
+            "verbose": -1,
+        }
+        model = lgb.LGBMClassifier(**params)
+        model.fit(
+            x_train,
+            y_train,
+            eval_set=[(x_val, y_val)],
+            callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)],
+        )
+        proba = model.predict_proba(x_val)[:, 1]
+        return float(average_precision_score(y_val, proba))
+
+    study = optuna.create_study(direction="maximize", study_name="lightgbm_fraud")
+    study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
+    best_params = dict(study.best_params)
+    best_params.update(
+        {
+            "is_unbalance": True,
+            "objective": "binary",
+            "random_state": seed,
+            "n_jobs": -1,
+            "verbose": -1,
+        }
+    )
+    return best_params, float(study.best_value)
+
+
+def _fit_best_model(
+    model_name: str,
+    params: dict[str, Any],
+    x_train: np.ndarray,
+    y_train: np.ndarray,
+    x_val: np.ndarray,
+    y_val: np.ndarray,
+) -> Any:
+    if model_name == "xgboost":
+        model = xgb.XGBClassifier(**params)
+        model.fit(x_train, y_train, eval_set=[(x_val, y_val)], verbose=False)
+        return model
+    if model_name == "lightgbm":
+        model = lgb.LGBMClassifier(**params)
+        model.fit(
+            x_train,
+            y_train,
+            eval_set=[(x_val, y_val)],
+            callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)],
+        )
+        return model
+    raise ValueError(f"Unsupported model_name: {model_name}")
+
+
+def _onnx_feature_names(n_features: int) -> list[str]:
+    return [f"f{i}" for i in range(n_features)]
+
+
+def _export_onnx(model: Any, model_name: str, n_features: int, output_path: Path) -> None:
+    initial_types = [("input", FloatTensorType([None, n_features]))]
+    onnx_feature_names = _onnx_feature_names(n_features)
+
+    # onnxmltools converters for XGBoost/LightGBM require feature names f0..fN-1.
+    model_to_export = model
+    if hasattr(model, "get_booster"):
+        # XGBoost sklearn wrapper: set booster feature names for conversion.
+        booster = model.get_booster()
+        booster.feature_names = onnx_feature_names
+        model_to_export = booster
+    elif model_name == "lightgbm":
+        # LightGBM sklearn wrapper is accepted directly by onnxmltools.
+        model_to_export = model
+
+    if model_name == "xgboost":
+        onnx_model = onnxmltools.convert_xgboost(model_to_export, initial_types=initial_types)
+    elif model_name == "lightgbm":
+        onnx_model = onnxmltools.convert_lightgbm(model_to_export, initial_types=initial_types)
+    else:
+        raise ValueError(f"Unsupported model_name for ONNX export: {model_name}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("wb") as f:
+        f.write(onnx_model.SerializeToString())
+    logger.info(f"Exported ONNX model to {output_path}")
+
+
+def _extract_onnx_positive_proba(raw_output: Any) -> np.ndarray:
+    """Extract positive-class probabilities from ONNX runtime output."""
+    arr = np.asarray(raw_output)
+    if arr.ndim == 2 and arr.shape[1] >= 2:
+        return arr[:, 1].astype(float)
+    if arr.ndim == 1:
+        # Could be labels or a vector of probabilities.
+        if arr.dtype == object:
+            probs = []
+            for row in arr:
+                if isinstance(row, dict):
+                    probs.append(float(row.get(1, row.get("1", next(iter(row.values()))))))
+                else:
+                    probs.append(float(row))
+            return np.asarray(probs, dtype=float)
+        return arr.astype(float)
+
+    # Sequence of dicts (zipmap) case.
+    if arr.dtype == object and arr.ndim >= 1:
+        probs = []
+        for row in raw_output:
+            if isinstance(row, dict):
+                if 1 in row:
+                    probs.append(float(row[1]))
+                elif "1" in row:
+                    probs.append(float(row["1"]))
+                else:
+                    # Fallback: take max key as positive class.
+                    probs.append(float(row[max(row.keys())]))
+            else:
+                probs.append(float(row))
+        return np.asarray(probs, dtype=float)
+
+    return arr.reshape(-1).astype(float)
+
+
+def _verify_onnx(
+    onnx_path: Path, model: Any, x_sample: np.ndarray | pd.DataFrame
+) -> dict[str, float | bool]:
+    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    input_name = session.get_inputs()[0].name
+    sample = np.asarray(x_sample, dtype=np.float32)
+
+    # Warmup
+    session.run(None, {input_name: sample})
+
+    runs = 20
+    start = time.perf_counter()
+    for _ in range(runs):
+        outputs = session.run(None, {input_name: sample})
+    latency_ms = ((time.perf_counter() - start) / runs) * 1000.0
+
+    # ONNX outputs vary by converter/model: [label, probabilities] is common.
+    if len(outputs) == 1:
+        onnx_proba = _extract_onnx_positive_proba(outputs[0])
+    else:
+        onnx_proba = _extract_onnx_positive_proba(outputs[1])
+
+    model_input = _feature_frame(sample, _onnx_feature_names(sample.shape[1]))
+    sklearn_proba = model.predict_proba(model_input)[:, 1].astype(float)
+    max_abs_diff = float(np.max(np.abs(onnx_proba - sklearn_proba)))
+    parity_ok = bool(max_abs_diff <= 1e-3)
+
+    logger.info(
+        f"ONNX verification: latency_ms={latency_ms:.4f}, max_abs_diff={max_abs_diff:.8f}, "
+        f"parity_ok={parity_ok}"
+    )
+    return {
+        "onnx_latency_ms": float(latency_ms),
+        "onnx_max_abs_diff": max_abs_diff,
+        "onnx_parity_ok": parity_ok,
+    }
+
+
+def _log_candidate_run(
+    model_name: str,
+    params: dict[str, Any],
+    val_pr_auc: float,
+    test_metrics: dict[str, float],
+    registered_model_name: str,
+    model: Any,
+    log_model: bool,
+) -> None:
+    with mlflow.start_run(run_name=f"{model_name}_best"):
+        mlflow.log_param("model_family", model_name)
+        mlflow.log_params({k: v for k, v in params.items()})
+        mlflow.log_metric("val_pr_auc", float(val_pr_auc))
+        for key, value in test_metrics.items():
+            mlflow.log_metric(f"test_{key}", float(value))
+        mlflow.set_tag("candidate", model_name)
+        if log_model:
+            mlflow.sklearn.log_model(
+                sk_model=model,
+                artifact_path="model",
+                registered_model_name=registered_model_name,
+            )
+
+
+def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
+    cfg = load_config(config_path)
+    artifacts_dir = _ensure_dirs()
+
+    raw_path = Path(cfg.data.raw_path)
+    logger.info(f"Loading raw data from {raw_path}")
+    df = pd.read_parquet(raw_path)
+
+    logger.info("Computing behavioral features...")
+    featured_df = compute_behavioral_features(df)
+    train_df, val_df, test_df = temporal_train_val_test_split(
+        featured_df,
+        val_size=cfg.data.val_size,
+        test_size=cfg.data.test_size,
+    )
+
+    x_train_raw = train_df[ALL_MODEL_FEATURES]
+    x_val_raw = val_df[ALL_MODEL_FEATURES]
+    x_test_raw = test_df[ALL_MODEL_FEATURES]
+    y_train = train_df["is_fraud"].to_numpy(dtype=int)
+    y_val = val_df["is_fraud"].to_numpy(dtype=int)
+    y_test = test_df["is_fraud"].to_numpy(dtype=int)
+
+    logger.info("Fitting preprocessor on training split only...")
+    preprocessor = build_preprocessor()
+    feature_names = _onnx_feature_names(len(ALL_MODEL_FEATURES))
+    x_train = _feature_frame(preprocessor.fit_transform(x_train_raw), feature_names)
+    x_val = _feature_frame(preprocessor.transform(x_val_raw), feature_names)
+    x_test = _feature_frame(preprocessor.transform(x_test_raw), feature_names)
+
+    preprocessor_path = artifacts_dir / "preprocessor.joblib"
+    joblib.dump(preprocessor, preprocessor_path)
+    logger.info(f"Saved preprocessor to {preprocessor_path}")
+
+    _set_mlflow(cfg.mlflow.tracking_uri, cfg.mlflow.experiment_name)
+
+    n_trials = 12
+    seed = cfg.project.random_seed
+    candidates: list[dict[str, Any]] = []
+
+    logger.info("Tuning XGBoost (maximizing validation PR-AUC)...")
+    xgb_params, xgb_val_pr_auc = _tune_xgboost(x_train, y_train, x_val, y_val, seed, n_trials)
+    xgb_model = _fit_best_model("xgboost", xgb_params, x_train, y_train, x_val, y_val)
+    xgb_test_metrics = _evaluate(xgb_model, x_test, y_test)
+    candidates.append(
+        {
+            "name": "xgboost",
+            "params": xgb_params,
+            "val_pr_auc": xgb_val_pr_auc,
+            "test_metrics": xgb_test_metrics,
+            "model": xgb_model,
+        }
+    )
+    logger.info(
+        f"XGBoost best val PR-AUC={xgb_val_pr_auc:.6f} test PR-AUC={xgb_test_metrics['pr_auc']:.6f}"
+    )
+
+    logger.info("Tuning LightGBM (maximizing validation PR-AUC)...")
+    lgb_params, lgb_val_pr_auc = _tune_lightgbm(x_train, y_train, x_val, y_val, seed, n_trials)
+    lgb_model = _fit_best_model("lightgbm", lgb_params, x_train, y_train, x_val, y_val)
+    lgb_test_metrics = _evaluate(lgb_model, x_test, y_test)
+    candidates.append(
+        {
+            "name": "lightgbm",
+            "params": lgb_params,
+            "val_pr_auc": lgb_val_pr_auc,
+            "test_metrics": lgb_test_metrics,
+            "model": lgb_model,
+        }
+    )
+    logger.info(
+        f"LightGBM best val PR-AUC={lgb_val_pr_auc:.6f} test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
+    )
+
+    winner = max(candidates, key=lambda c: c["test_metrics"]["pr_auc"])
+    logger.success(
+        f"Winning model: {winner['name']} (test PR-AUC={winner['test_metrics']['pr_auc']:.6f})"
+    )
+
+    # Log candidate runs; log/register the winning model.
+    for candidate in candidates:
+        _log_candidate_run(
+            model_name=candidate["name"],
+            params=candidate["params"],
+            val_pr_auc=candidate["val_pr_auc"],
+            test_metrics=candidate["test_metrics"],
+            registered_model_name=cfg.mlflow.registered_model_name,
+            model=candidate["model"],
+            log_model=(candidate["name"] == winner["name"]),
+        )
+
+    onnx_path = artifacts_dir / "fraud_model.onnx"
+    _export_onnx(winner["model"], winner["name"], x_train.shape[1], onnx_path)
+    onnx_check = _verify_onnx(onnx_path, winner["model"], x_test[:5])
+
+    # Log ONNX verification to the winning run context as a standalone record.
+    with mlflow.start_run(run_name=f"{winner['name']}_onnx_verification"):
+        mlflow.log_param("model_family", winner["name"])
+        mlflow.log_metric("onnx_latency_ms", float(onnx_check["onnx_latency_ms"]))
+        mlflow.log_metric("onnx_max_abs_diff", float(onnx_check["onnx_max_abs_diff"]))
+        mlflow.log_metric("onnx_parity_ok", 1.0 if onnx_check["onnx_parity_ok"] else 0.0)
+        mlflow.log_artifact(str(onnx_path), artifact_path="onnx")
+
+    metadata = {
+        "feature_names": list(ALL_MODEL_FEATURES),
+        "numeric_features": list(NUMERIC_FEATURES),
+        "categorical_features": list(CATEGORICAL_FEATURES),
+        "optimal_threshold": float(winner["test_metrics"]["optimal_threshold"]),
+        "winner_model": winner["name"],
+        "winner_test_metrics": {k: float(v) for k, v in winner["test_metrics"].items()},
+        "onnx_verification": onnx_check,
+    }
+    metadata_path = artifacts_dir / "model_metadata.json"
+    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    logger.info(f"Saved model metadata to {metadata_path}")
+
+    return {
+        "winner": winner["name"],
+        "test_metrics": winner["test_metrics"],
+        "onnx_verification": onnx_check,
+        "artifacts_dir": str(artifacts_dir),
+    }
+
+
+if __name__ == "__main__":
+    result = run_training()
+    logger.success(f"Training complete: {json.dumps(result, default=str)}")

@@ -1,4 +1,4 @@
-__pycache__/
+﻿__pycache__/
 *.py[cod]
 .venv/
 venv/
@@ -13,3 +13,5 @@ reports/*.html
 reports/*.json
 .pytest_cache/
 .ruff_cache/
+
+artifacts/
