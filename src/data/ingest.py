@@ -24,7 +24,7 @@ def generate_realistic_fraud_dataset(
 
     start_ts = pd.Timestamp("2025-01-01 00:00:00")
     offsets_sec = np.sort(rng.uniform(0, 30 * 86400, size=n_samples))
-    timestamps = start_ts + pd.to_timedelta(offsets_sec, unit="s")
+    timestamps = (start_ts + pd.to_timedelta(offsets_sec, unit="s")).to_numpy().copy()
 
     categories = [
         "grocery",
@@ -49,7 +49,7 @@ def generate_realistic_fraud_dataset(
         float
     )
     is_virtual = (card_type == "virtual").astype(float)
-    hour_of_day = timestamps.hour
+    hour_of_day = pd.DatetimeIndex(timestamps).hour
     late_night = ((hour_of_day >= 1) & (hour_of_day <= 5)).astype(float)
 
     risk_logit = (

@@ -83,11 +83,13 @@ def _evaluate(
 def _set_mlflow(cfg_tracking_uri: str, experiment_name: str) -> None:
     try:
         mlflow.set_tracking_uri(cfg_tracking_uri)
-        # Probe the tracking server; fall back to local file store if unreachable.
+        # Probe the tracking server; fall back to local store if unreachable.
         mlflow.search_experiments(max_results=1)
         logger.info(f"Using MLflow tracking URI: {cfg_tracking_uri}")
     except Exception as exc:
-        local_uri = Path("mlruns").resolve().as_uri()
+        local_db = Path("mlruns") / "mlflow.db"
+        local_db.parent.mkdir(parents=True, exist_ok=True)
+        local_uri = f"sqlite:///{local_db.resolve().as_posix()}"
         logger.warning(
             f"MLflow tracking server unreachable ({exc}); falling back to local {local_uri}"
         )
@@ -373,8 +375,9 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
 
     logger.info("Fitting preprocessor on training split only...")
     preprocessor = build_preprocessor()
-    feature_names = _onnx_feature_names(len(ALL_MODEL_FEATURES))
-    x_train = _feature_frame(preprocessor.fit_transform(x_train_raw), feature_names)
+    x_train_mat = preprocessor.fit_transform(x_train_raw)
+    feature_names = _onnx_feature_names(x_train_mat.shape[1])
+    x_train = _feature_frame(x_train_mat, feature_names)
     x_val = _feature_frame(preprocessor.transform(x_val_raw), feature_names)
     x_test = _feature_frame(preprocessor.transform(x_test_raw), feature_names)
 
@@ -419,7 +422,7 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
         }
     )
     logger.info(
-        f"LightGBM best val PR-AUC={lgb_val_pr_auc:.6f} test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
+        f"LightGBM val PR-AUC={lgb_val_pr_auc:.6f}, test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
     )
 
     winner = max(candidates, key=lambda c: c["test_metrics"]["pr_auc"])
