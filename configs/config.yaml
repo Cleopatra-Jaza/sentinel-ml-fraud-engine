@@ -1,0 +1,21 @@
+project:
+  name: "sentinel-ml-fraud-engine"
+  random_seed: 42
+
+data:
+  raw_path: "data/raw/transactions.parquet"
+  processed_dir: "data/processed"
+  test_size: 0.2
+  val_size: 0.15
+  fraud_rate_target: 0.018
+
+mlflow:
+  tracking_uri: "http://localhost:5000"
+  experiment_name: "sentinel-fraud-detection"
+  registered_model_name: "sentinel-fraud-classifier"
+
+redis:
+  host: "localhost"
+  port: 6379
+  db: 0
+  ttl_seconds: 86400
