@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -81,6 +82,8 @@ def _evaluate(
 
 
 def _set_mlflow(cfg_tracking_uri: str, experiment_name: str) -> None:
+    # Fast local fallback when the configured tracking server is unreachable.
+    os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "5")
     try:
         mlflow.set_tracking_uri(cfg_tracking_uri)
         # Probe the tracking server; fall back to local store if unreachable.
@@ -445,6 +448,10 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
     onnx_path = artifacts_dir / "fraud_model.onnx"
     _export_onnx(winner["model"], winner["name"], x_train.shape[1], onnx_path)
     onnx_check = _verify_onnx(onnx_path, winner["model"], x_test[:5])
+
+    best_model_path = artifacts_dir / "best_model.joblib"
+    joblib.dump(winner["model"], best_model_path)
+    logger.info(f"Saved best model to {best_model_path}")
 
     # Log ONNX verification to the winning run context as a standalone record.
     with mlflow.start_run(run_name=f"{winner['name']}_onnx_verification"):
