@@ -84,6 +84,7 @@ def _evaluate(
 def _set_mlflow(cfg_tracking_uri: str, experiment_name: str) -> None:
     # Fast local fallback when the configured tracking server is unreachable.
     os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "5")
+    os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "1")
     try:
         mlflow.set_tracking_uri(cfg_tracking_uri)
         # Probe the tracking server; fall back to local store if unreachable.
@@ -346,11 +347,16 @@ def _log_candidate_run(
             mlflow.log_metric(f"test_{key}", float(value))
         mlflow.set_tag("candidate", model_name)
         if log_model:
-            mlflow.sklearn.log_model(
-                sk_model=model,
-                artifact_path="model",
-                registered_model_name=registered_model_name,
-            )
+            try:
+                mlflow.sklearn.log_model(
+                    sk_model=model,
+                    artifact_path="model",
+                    registered_model_name=registered_model_name,
+                )
+            except Exception as exc:
+                logger.warning(
+                    f"MLflow model logging failed ({exc}); continuing with local artifacts."
+                )
 
 
 def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
@@ -390,7 +396,7 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
 
     _set_mlflow(cfg.mlflow.tracking_uri, cfg.mlflow.experiment_name)
 
-    n_trials = 12
+    n_trials = 5
     seed = cfg.project.random_seed
     candidates: list[dict[str, Any]] = []
 
@@ -412,21 +418,24 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
     )
 
     logger.info("Tuning LightGBM (maximizing validation PR-AUC)...")
-    lgb_params, lgb_val_pr_auc = _tune_lightgbm(x_train, y_train, x_val, y_val, seed, n_trials)
-    lgb_model = _fit_best_model("lightgbm", lgb_params, x_train, y_train, x_val, y_val)
-    lgb_test_metrics = _evaluate(lgb_model, x_test, y_test)
-    candidates.append(
-        {
-            "name": "lightgbm",
-            "params": lgb_params,
-            "val_pr_auc": lgb_val_pr_auc,
-            "test_metrics": lgb_test_metrics,
-            "model": lgb_model,
-        }
-    )
-    logger.info(
-        f"LightGBM val PR-AUC={lgb_val_pr_auc:.6f}, test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
-    )
+    try:
+        lgb_params, lgb_val_pr_auc = _tune_lightgbm(x_train, y_train, x_val, y_val, seed, n_trials)
+        lgb_model = _fit_best_model("lightgbm", lgb_params, x_train, y_train, x_val, y_val)
+        lgb_test_metrics = _evaluate(lgb_model, x_test, y_test)
+        candidates.append(
+            {
+                "name": "lightgbm",
+                "params": lgb_params,
+                "val_pr_auc": lgb_val_pr_auc,
+                "test_metrics": lgb_test_metrics,
+                "model": lgb_model,
+            }
+        )
+        logger.info(
+            f"LightGBM best val PR-AUC={lgb_val_pr_auc:.6f} test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
+        )
+    except Exception as exc:
+        logger.warning(f"LightGBM tuning/training failed ({exc}); continuing with XGBoost only.")
 
     winner = max(candidates, key=lambda c: c["test_metrics"]["pr_auc"])
     logger.success(

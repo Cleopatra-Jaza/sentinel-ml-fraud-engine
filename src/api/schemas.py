@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class TransactionRequest(BaseModel):
+    transaction_id: str
+    user_id: str
+    timestamp: datetime
+    amount: float = Field(gt=0, le=1_000_000)
+    merchant_category: Literal[
+        "grocery",
+        "electronics",
+        "travel",
+        "dining",
+        "crypto_exchange",
+        "luxury",
+        "utilities",
+    ]
+    card_type: Literal["debit", "credit", "virtual"]
+    device_trust_score: float = Field(ge=0.0, le=1.0)
+    ip_country_match: int = Field(ge=0, le=1)
+    distance_from_home_km: float = Field(ge=0.0)
+
+
+class RiskFactor(BaseModel):
+    feature: str
+    impact_score: float
+    reason: str
+
+
+class PredictionResponse(BaseModel):
+    transaction_id: str
+    user_id: str
+    fraud_probability: float
+    is_fraud: bool
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    threshold_used: float
+    latency_ms: float
+    top_risk_reasons: list[RiskFactor]
+    velocity_context: dict[str, float]
+
+
+class HealthResponse(BaseModel):
+    status: str
+    model_loaded: bool
+    redis_connected: bool
+    model_name: str
