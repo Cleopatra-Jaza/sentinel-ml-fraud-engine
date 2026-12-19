@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -47,7 +48,8 @@ class OnlineFeatureStore:
             self._redis = client
             self._redis_connected = True
             logger.info(
-                f"Connected to Redis feature store at {self.config.host}:{self.config.port}/{self.config.db}"
+                "Connected to Redis feature store at "
+                f"{self.config.host}:{self.config.port}/{self.config.db}"
             )
         except Exception as exc:
             self._redis = None
@@ -56,10 +58,8 @@ class OnlineFeatureStore:
 
     async def close(self) -> None:
         if self._redis is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await self._redis.aclose()
-            except Exception:
-                pass
 
     @property
     def redis_connected(self) -> bool:
@@ -85,7 +85,8 @@ class OnlineFeatureStore:
                 )
             except Exception as exc:
                 logger.warning(
-                    f"Redis feature-store operation failed ({exc}); switching to in-memory fallback."
+                    "Redis feature-store operation failed "
+                    f"({exc}); switching to in-memory fallback."
                 )
                 self._redis_connected = False
                 self._redis = None
@@ -159,10 +160,7 @@ class OnlineFeatureStore:
         tx_count_24h = float(sum(1 for event_ts, _ in events if (ts - 86400) <= event_ts < ts))
 
         last_tx_ts = state["last_tx_ts"]
-        if last_tx_ts is None:
-            seconds_since_last_tx = 86400.0
-        else:
-            seconds_since_last_tx = max(0.0, ts - float(last_tx_ts))
+        seconds_since_last_tx = 86400.0 if last_tx_ts is None else max(0.0, ts - float(last_tx_ts))
 
         tx_count_total = float(state["tx_count_total"])
         amount_sum_total = float(state["amount_sum_total"])

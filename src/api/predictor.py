@@ -89,10 +89,7 @@ class FraudPredictor:
 
     @staticmethod
     def _to_epoch_seconds(ts: pd.Timestamp) -> float:
-        if ts.tzinfo is None:
-            ts = ts.tz_localize("UTC")
-        else:
-            ts = ts.tz_convert("UTC")
+        ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
         return float(ts.timestamp())
 
     def _build_feature_frame(
@@ -131,10 +128,7 @@ class FraudPredictor:
         x = np.asarray(transformed, dtype=np.float32)
         outputs = self.onnx_session.run(None, {self._onnx_input_name: x})
         # Common ONNX layout: [label, probabilities]. Probabilities may be list[dict] or array.
-        if len(outputs) == 1:
-            raw = outputs[0]
-        else:
-            raw = outputs[1]
+        raw = outputs[0] if len(outputs) == 1 else outputs[1]
         prob = self._extract_positive_probability(raw)
         return float(np.clip(prob, 0.0, 1.0))
 
@@ -237,9 +231,11 @@ class FraudPredictor:
             ratio = float(velocity.get("amount_to_user_avg_ratio", 1.0))
             return f"Transaction amount is {ratio:.2f}x the user's historical average."
         if feature == "tx_count_1h":
-            return f"High velocity: {int(velocity.get('tx_count_1h', 0))} prior transaction(s) in the last hour."
+            count = int(velocity.get("tx_count_1h", 0))
+            return f"High velocity: {count} prior transaction(s) in the last hour."
         if feature == "tx_count_24h":
-            return f"Elevated activity: {int(velocity.get('tx_count_24h', 0))} prior transaction(s) in the last 24 hours."
+            count = int(velocity.get("tx_count_24h", 0))
+            return f"Elevated activity: {count} prior transaction(s) in the last 24 hours."
         if feature == "seconds_since_last_tx":
             secs = float(velocity.get("seconds_since_last_tx", 86400.0))
             return f"Only {secs:.0f}s since the user's previous transaction."

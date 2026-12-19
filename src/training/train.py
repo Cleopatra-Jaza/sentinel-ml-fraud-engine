@@ -432,7 +432,8 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
             }
         )
         logger.info(
-            f"LightGBM best val PR-AUC={lgb_val_pr_auc:.6f} test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
+            "LightGBM best val PR-AUC="
+            f"{lgb_val_pr_auc:.6f} test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
         )
     except Exception as exc:
         logger.warning(f"LightGBM tuning/training failed ({exc}); continuing with XGBoost only.")

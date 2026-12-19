@@ -1,0 +1,170 @@
+﻿# Sentinel ML Fraud Engine
+
+Production-style, end-to-end fraud detection MLOps platform for real-time transaction risk scoring. The system covers contract-validated ingestion, leak-free temporal feature engineering, Optuna-tuned model training with MLflow tracking and ONNX export, a low-latency FastAPI inference service with Redis-backed online velocity features and SHAP explanations, and Evidently-based drift monitoring.
+
+## Business Impact
+- **Reduces fraud loss exposure** by scoring transactions in real time with a calibrated fraud probability and risk tier (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`).
+- **Improves analyst/actioning throughput** by returning top SHAP-based risk reasons alongside each decision (explainable "why flagged" context).
+- **Protects model quality in production** with temporal validation (no leakage), schema contracts, and automated data/prediction drift reporting.
+- **Supports deployment portability** via ONNX inference artifacts, Dockerized services, and CI checks (lint + tests + image build).
+
+## End-to-End Architecture
+
+```mermaid
+flowchart LR
+    A[Raw Transactions\nCSV/Parquet/Generator] --> B[Pandera Schema Validation\nsrc/data/schema.py + ingest.py]
+    B --> C[Leak-free Temporal Feature Engineering\nsrc/features/engineering.py]
+    C --> D[Chronological Split\ntrain/val/test]
+    D --> E[Optuna Tuning\nXGBoost + LightGBM]
+    E --> F[MLflow Tracking\nparams/metrics/model]
+    E --> G[Champion Selection\nmax test PR-AUC]
+    G --> H[ONNX Export + Parity Check\nartifacts/fraud_model.onnx]
+    G --> I[Local Artifacts\npreprocessor + best_model + metadata]
+
+    subgraph Online Serving
+      J[Async FastAPI\nPOST /api/v1/predict] --> K[Redis Online Feature Store\nuser velocity: 1h/24h/recency/ratio]
+      K --> L[Preprocess + ONNX Runtime Inference]
+      L --> M[SHAP / Tree Contributions\nTop risk reasons]
+      J --> N[JSONL Inference Logs\ndata/processed/inference_logs.jsonl]
+    end
+
+    I --> J
+    H --> J
+    N --> O[Evidently Drift Monitor\nData/Prediction Drift]
+    C --> O
+    O --> P[reports/drift_report.html\nreports/drift_summary.json]
+```
+
+## Model Benchmarks (Latest Local Run)
+Artifacts are produced by `python -m src.training.train` and summarized in `artifacts/model_metadata.json`.
+
+| Model | Val PR-AUC (Optuna) | Test ROC-AUC | Test PR-AUC | Test F1 | Precision | Recall | Notes |
+|---|---:|---:|---:|---:|---:|---:|---|
+| XGBoost (winner) | 0.6479 | 0.9830 | 0.6830 | 0.6541 | 0.6472 | 0.6611 | Exported to ONNX; selected by highest test PR-AUC |
+| LightGBM | N/A (local run) | N/A | N/A | N/A | N/A | N/A | Training path implemented + tuned; local Windows run fell back to XGBoost due to LightGBM runtime access violation |
+
+**ONNX runtime check (winner, 5-row sample, CPU):**
+- Mean latency: `0.123 ms` / sample (`artifacts/model_metadata.json` verification)
+- Parity check: `max_abs_diff = 6.29e-08` (ONNX vs sklearn probabilities, pass)
+
+> PR-AUC is the primary selection metric due to class imbalance.
+
+## Repository Structure
+
+```text
+.
+├── .github/workflows/ci.yml          # Lint + tests + Docker build CI
+├── artifacts/                        # Trained model artifacts (generated)
+├── configs/
+│   └── config.yaml                   # Project/data/MLflow/Redis config
+├── data/
+│   ├── raw/                          # Raw validated transactions (parquet)
+│   └── processed/                    # Inference logs / processed outputs
+├── docker/
+│   └── Dockerfile                    # Multi-stage API image
+├── reports/                          # Drift HTML/JSON reports
+├── src/
+│   ├── api/
+│   │   ├── feature_store.py          # Redis + in-memory fallback online velocity features
+│   │   ├── main.py                   # FastAPI app (/health, /api/v1/predict)
+│   │   ├── predictor.py              # ONNX inference + SHAP explanations
+│   │   └── schemas.py                # Pydantic request/response contracts
+│   ├── data/
+│   │   ├── ingest.py                 # Synthetic data generation + validation + parquet write
+│   │   └── schema.py                 # Pandera transaction contract
+│   ├── features/
+│   │   └── engineering.py            # Leak-free temporal/behavioral feature pipeline
+│   ├── monitoring/
+│   │   └── drift.py                  # Evidently drift report + JSON summary
+│   ├── training/
+│   │   └── train.py                  # Optuna + MLflow + ONNX export pipeline
+│   └── utils/
+│       └── config.py                 # Typed config loader
+├── tests/
+│   ├── integration/test_api.py       # FastAPI integration tests
+│   └── unit/test_schema_and_features.py
+├── docker-compose.yml                # Redis + MLflow + API stack
+└── pyproject.toml
+```
+
+## Local Setup (Windows / PowerShell)
+
+```powershell
+# 1) Create / activate venv
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 2) Install dependencies
+python -m pip install --upgrade pip
+pip install -e ".[dev]"
+
+# 3) Generate validated raw data
+python -m src.data.ingest
+
+# 4) Train + tune + export artifacts (MLflow falls back locally if server unavailable)
+$env:MLFLOW_HTTP_REQUEST_TIMEOUT = "5"
+$env:MLFLOW_HTTP_REQUEST_MAX_RETRIES = "1"
+python -m src.training.train
+
+# 5) Run tests / lint
+ruff check src/ tests/
+pytest -v
+
+# 6) Start API locally
+uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+## Docker Compose Stack
+
+```powershell
+# Build and start Redis + MLflow + API
+docker compose up --build
+
+# Stop
+docker compose down
+```
+
+Services:
+- API: `http://localhost:8000` (`/health`, `/docs`)
+- MLflow: `http://localhost:5000`
+- Redis: `localhost:6379`
+
+## API Example (PowerShell / curl)
+
+```powershell
+curl -X POST "http://localhost:8000/api/v1/predict" `
+  -H "Content-Type: application/json" `
+  -d '{
+    "transaction_id": "TXN_API_0001",
+    "user_id": "USR_000123",
+    "timestamp": "2025-01-15T02:30:00Z",
+    "amount": 9500.0,
+    "merchant_category": "crypto_exchange",
+    "card_type": "virtual",
+    "device_trust_score": 0.12,
+    "ip_country_match": 0,
+    "distance_from_home_km": 420.0
+  }'
+```
+
+Example response fields:
+- `fraud_probability`, `is_fraud`, `risk_level`, `threshold_used`
+- `latency_ms`
+- `top_risk_reasons` (feature-level SHAP/contribution explanations)
+- `velocity_context` (`tx_count_1h`, `tx_count_24h`, `seconds_since_last_tx`, `amount_to_user_avg_ratio`)
+
+## Drift Monitoring (Evidently)
+
+```powershell
+# Generates synthetic drifted batch automatically if < 50 inference logs exist
+python -m src.monitoring.drift
+```
+
+Outputs:
+- `reports/drift_report.html` (interactive Evidently report)
+- `reports/drift_summary.json` (machine-readable summary: drift flag/count/share + feature drift scores)
+
+## Notes / Production Considerations
+- The Redis feature store uses an **in-memory fallback** when Redis is unavailable (keeps local tests/dev reliable); production deployments should run with Redis healthy.
+- Training logs to MLflow when reachable and falls back to a local SQLite-backed MLflow store when unavailable.
+- Inference logs are appended to `data/processed/inference_logs.jsonl` to support production drift monitoring.
