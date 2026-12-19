@@ -8,10 +8,12 @@ data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 mlruns/
-mlartifacts/
+mlartifacts/*
+!artifacts/.gitkeep
 reports/*.html
 reports/*.json
 .pytest_cache/
 .ruff_cache/
 
-artifacts/
+artifacts/*
+!artifacts/.gitkeep
