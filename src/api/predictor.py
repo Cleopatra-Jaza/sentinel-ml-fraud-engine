@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -239,10 +240,8 @@ class FraudPredictor:
             }
             self._append_shadow_log(record)
             if not decision_agreement and disagreement_counter is not None:
-                try:
+                with contextlib.suppress(Exception):
                     disagreement_counter.inc()
-                except Exception:
-                    pass
         except Exception as exc:
             logger.warning(f"Shadow comparison failed (non-blocking): {exc}")
 

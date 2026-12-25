@@ -35,7 +35,9 @@ def _velocity() -> dict[str, float]:
 
 def _make_predictor() -> FraudPredictor:
     p = FraudPredictor.__new__(FraudPredictor)
-    p.preprocessor = type("P", (), {"transform": lambda self, X: np.array([[0.1, 0.2]], dtype=np.float32)})()
+    p.preprocessor = type(
+        "P", (), {"transform": lambda self, x: np.array([[0.1, 0.2]], dtype=np.float32)}
+    )()
     p.onnx_session = object()
     p.best_model = object()
     p._onnx_input_name = "input"
@@ -72,7 +74,9 @@ def test_shadow_compare_logs_and_counts_disagreement(tmp_path: Path, monkeypatch
     p.shadow_mode = True
     p.shadow_source = "simulated_best_model_joblib"
     p.shadow_session = None
-    p.best_model = type("M", (), {"predict_proba": lambda self, X: np.array([[0.1, 0.9]])})()
+    p.best_model = type(
+        "M", (), {"predict_proba": lambda self, x: np.array([[0.1, 0.9]])}
+    )()
 
     # Redirect shadow log path by monkeypatching method to use tmp_path
     log_path = tmp_path / "shadow_logs.jsonl"
@@ -115,7 +119,9 @@ def test_schedule_shadow_comparison_noop_when_disabled() -> None:
     p = _make_predictor()
     p.shadow_mode = False
     called = {"v": False}
-    p._shadow_executor = type("E", (), {"submit": lambda self, *a, **k: called.__setitem__("v", True)})()
+    p._shadow_executor = type(
+        "E", (), {"submit": lambda self, *a, **k: called.__setitem__("v", True)}
+    )()
     p._schedule_shadow_comparison(
         transformed=np.array([[1.0]], dtype=np.float32),
         champion_prob=0.2,

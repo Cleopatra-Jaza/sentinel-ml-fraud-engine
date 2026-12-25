@@ -2,7 +2,7 @@
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://sentinel-ml-fraud-engine-9iinzpp7qclyg8wde7ajdf.streamlit.app)
 [![CI Pipeline](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
-[![Pytest Coverage](https://img.shields.io/badge/Coverage-89%25-brightgreen?logo=pytest&logoColor=white)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
+[![Pytest Coverage](https://img.shields.io/badge/Coverage-90%25-brightgreen?logo=pytest&logoColor=white)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-Inference-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 

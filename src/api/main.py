@@ -492,9 +492,10 @@ async def _score_transaction(
         "latency_ms": response.latency_ms,
         "velocity_context": response_payload.get("velocity_context", {}),
     }
-    audit_hash = hashlib.sha256(
-        json.dumps(audit_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+    canonical = json.dumps(
+        audit_payload, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+    audit_hash = hashlib.sha256(canonical).hexdigest()
 
     log_record = {
         "logged_at_utc": datetime.now(UTC).isoformat(),
