@@ -1,6 +1,6 @@
 # Sentinel ML Fraud Engine
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://sentinel-ml-fraud-engine.streamlit.app)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://sentinel-ml-fraud-engine-9iinzpp7qclyg8wde7ajdf.streamlit.app)
 [![CI Pipeline](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-Inference-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
@@ -15,7 +15,7 @@ Production-style, end-to-end fraud detection MLOps platform for real-time transa
 
 ## Live Interactive Demo
 
-**Live app:** https://sentinel-ml-fraud-engine.streamlit.app
+**Live app:** https://sentinel-ml-fraud-engine-9iinzpp7qclyg8wde7ajdf.streamlit.app
 
 The hosted Streamlit dashboard is fully self-bootstrapping (if model artifacts are missing, it runs ingestion + training automatically) and uses the same scoring logic as the API stack.
 
