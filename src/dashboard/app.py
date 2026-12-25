@@ -23,12 +23,64 @@ if str(REPO_ROOT) not in sys.path:
 
 from src.api.billing import BillingMeter  # noqa: E402
 from src.api.feature_store import OnlineFeatureStore  # noqa: E402
-from src.api.main import _gateway_decision, _map_gateway_event  # noqa: E402
 from src.api.predictor import FraudPredictor  # noqa: E402
 from src.api.rules import RuleEngine  # noqa: E402
 from src.api.schemas import GatewayWebhookRequest, TransactionRequest  # noqa: E402
 from src.api.tenants import TenantRegistry  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
+
+# Optional import: gateway helper functions live in src.api.main (FastAPI app module).
+# Keep dashboard resilient if optional API-only deps fail to import on lightweight envs.
+try:  # noqa: E402
+    from src.api.main import _gateway_decision, _map_gateway_event  # type: ignore
+except Exception:  # pragma: no cover - defensive fallback for lightweight/dashboard-only envs
+    def _map_gateway_event(payload: GatewayWebhookRequest) -> TransactionRequest:
+        provider = payload.provider.lower()
+        payment_method = (payload.payment_method or "").lower()
+        currency = (payload.currency or "USD").upper()
+        billing_country = (payload.billing_country or "US").upper()
+        ip_country = (payload.ip_country or "US").upper()
+        if provider in {"stripe", "shopify"}:
+            merchant_category = "electronics"
+        elif provider == "payhere":
+            merchant_category = "travel"
+        else:
+            merchant_category = "electronics"
+        if "crypto" in payment_method:
+            merchant_category = "crypto_exchange"
+            card_type = "virtual"
+        elif "bank" in payment_method or "ach" in payment_method or "debit" in payment_method:
+            card_type = "debit"
+        elif "virtual" in payment_method or "wallet" in payment_method:
+            card_type = "virtual"
+        else:
+            card_type = "credit"
+        ip_country_match = 1 if billing_country == ip_country else 0
+        distance_from_home_km = 5.0 if ip_country_match else 500.0
+        device_trust_score = float(max(0.0, min(1.0, payload.device_score)))
+        if currency != "USD":
+            device_trust_score = max(0.0, min(1.0, device_trust_score - 0.05))
+        return TransactionRequest(
+            transaction_id=f"GW_{provider.upper()}_{payload.event_id}",
+            user_id=f"{provider}:{payload.customer_id}",
+            timestamp=payload.timestamp or datetime.now(UTC),
+            amount=float(payload.amount),
+            merchant_category=merchant_category,
+            card_type=card_type,
+            device_trust_score=device_trust_score,
+            ip_country_match=ip_country_match,
+            distance_from_home_km=distance_from_home_km,
+        )
+
+    def _gateway_decision(response: Any) -> str:
+        risk_level = getattr(response, "risk_level", "")
+        is_fraud = bool(getattr(response, "is_fraud", False))
+        if risk_level in {"HIGH", "CRITICAL"} or is_fraud:
+            return "DECLINE"
+        if risk_level == "MEDIUM":
+            return "REVIEW"
+        return "APPROVE"
+
 
 ARTIFACTS_DIR = REPO_ROOT / "artifacts"
 MODEL_PATH = ARTIFACTS_DIR / "fraud_model.onnx"
