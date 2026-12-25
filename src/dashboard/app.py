@@ -33,6 +33,9 @@ def bootstrap_services() -> tuple[FraudPredictor, OnlineFeatureStore]:
     """Load model artifacts; self-bootstrap data/training if missing."""
     if not MODEL_PATH.exists():
         with st.spinner("Bootstrapping demo: generating data and training model..."):
+            from src.data.ingest import run_ingestion
+            from src.training.train import run_training
+
             run_ingestion()
             run_training()
 

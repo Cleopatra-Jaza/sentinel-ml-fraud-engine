@@ -2,7 +2,7 @@
 
 
 [![Live Demo](https://shields.io?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.app)
-[![CI Pipeline](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml/badge.svg)](https://github.com)
+[![CI Pipeline](https://github.com/actions/workflows/ci.yml/badge.svg)](https://github.com/actions/workflows/ci.yml)
 
 Production-style, end-to-end fraud detection MLOps platform for real-time transaction risk scoring. The system covers contract-validated ingestion, leak-free temporal feature engineering, Optuna-tuned model training with MLflow tracking and ONNX export, a low-latency FastAPI inference service with Redis-backed online velocity features and SHAP explanations, and Evidently-based drift monitoring.
 
