@@ -31,11 +31,19 @@ class ProjectConfig(BaseModel):
     random_seed: int
 
 
+class TrainingConfig(BaseModel):
+    n_jobs: int = 1
+    n_trials: int = 12
+    cost_fn: float = 500.0
+    cost_fp: float = 10.0
+
+
 class Settings(BaseModel):
     project: ProjectConfig
     data: DataConfig
     mlflow: MLflowConfig
     redis: RedisConfig
+    training: TrainingConfig = TrainingConfig()
 
 
 def load_config(config_path: str | Path = "configs/config.yaml") -> Settings:

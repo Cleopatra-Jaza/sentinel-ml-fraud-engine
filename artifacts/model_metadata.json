@@ -35,19 +35,29 @@
     "merchant_category",
     "card_type"
   ],
-  "optimal_threshold": 0.9389764666557312,
+  "optimal_threshold": 0.04896066369171709,
+  "threshold_optimization": {
+    "threshold": 0.04896066369171709,
+    "cost": 22020.0,
+    "fp": 1552.0,
+    "fn": 13.0,
+    "cost_fn": 500.0,
+    "cost_fp": 10.0
+  },
   "winner_model": "xgboost",
   "winner_test_metrics": {
-    "roc_auc": 0.9830295075905912,
-    "pr_auc": 0.6829681409648347,
-    "f1": 0.6540673788003287,
-    "precision": 0.6471544715447154,
-    "recall": 0.6611295681063123,
-    "optimal_threshold": 0.9389764666557312
+    "roc_auc": 0.9805573012316979,
+    "pr_auc": 0.6676995691923288,
+    "f1": 0.3446630888491354,
+    "precision": 0.21002906976744187,
+    "recall": 0.9601328903654485,
+    "optimal_threshold": 0.04896066369171709,
+    "f1_optimal_threshold": 0.822483479976654
   },
   "onnx_verification": {
-    "onnx_latency_ms": 0.12328500160947443,
-    "onnx_max_abs_diff": 6.28642737865448e-08,
+    "onnx_latency_ms": 0.15044000174384564,
+    "onnx_max_abs_diff": 4.7177309170365334e-08,
     "onnx_parity_ok": true
-  }
+  },
+  "promoted_at_utc": "2026-12-25T09:53:22Z"
 }

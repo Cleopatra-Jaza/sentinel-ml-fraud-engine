@@ -49,3 +49,13 @@ class HealthResponse(BaseModel):
     model_loaded: bool
     redis_connected: bool
     model_name: str
+
+
+class BatchPredictionRequest(BaseModel):
+    transactions: list[TransactionRequest] = Field(min_length=1, max_length=100)
+
+
+class BatchPredictionResponse(BaseModel):
+    predictions: list[PredictionResponse]
+    total_processing_time_ms: float
+    summary: dict[str, int]

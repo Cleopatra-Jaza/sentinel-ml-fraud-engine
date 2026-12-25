@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,13 +9,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Security
 from fastapi.responses import HTMLResponse
+from fastapi.security import APIKeyHeader
 from loguru import logger
+from prometheus_client import Counter
+from prometheus_fastapi_instrumentator import Instrumentator
 
 from src.api.feature_store import OnlineFeatureStore
 from src.api.predictor import FraudPredictor
-from src.api.schemas import HealthResponse, PredictionResponse, TransactionRequest
+from src.api.schemas import (
+    BatchPredictionRequest,
+    BatchPredictionResponse,
+    HealthResponse,
+    PredictionResponse,
+    TransactionRequest,
+)
 from src.features.engineering import ALL_MODEL_FEATURES
 from src.utils.config import load_config
 
@@ -33,6 +43,22 @@ def _risk_level(probability: float) -> str:
     if probability >= 0.30:
         return "MEDIUM"
     return "LOW"
+
+
+FRAUD_PREDICTIONS_TOTAL = Counter(
+    "fraud_predictions_total",
+    "Total fraud prediction decisions by risk level",
+    ["risk_level"],
+)
+
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_api_key(api_key: str | None = Security(api_key_header)) -> str:
+    expected = os.getenv("SENTINEL_API_KEY", "dev-secret-key")
+    if not api_key or api_key != expected:
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    return api_key
 
 
 @asynccontextmanager
@@ -63,6 +89,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Sentinel Fraud Detection API", version="0.1.0", lifespan=lifespan)
+Instrumentator().instrument(app).expose(app, endpoint="/metrics", include_in_schema=True)
 
 
 DEMO_HTML = """<!doctype html>
@@ -243,6 +270,7 @@ DEMO_HTML = """<!doctype html>
     const fmtMs = (x) => Number(x).toFixed(2) + ' ms';
     const rndId = () => 'TXN_DEMO_' + Math.floor(Date.now() / 1000) + '_' +
       Math.floor(Math.random()*900+100);
+    const API_KEY = 'dev-secret-key';
 
     function setStatus(msg, isErr=false) {
       const el = $('status');
@@ -327,7 +355,7 @@ DEMO_HTML = """<!doctype html>
       try {
         const res = await fetch('/api/v1/predict', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
           body: JSON.stringify(body)
         });
         const data = await res.json();
@@ -380,8 +408,9 @@ async def health(request: Request) -> HealthResponse:
     )
 
 
-@app.post("/api/v1/predict", response_model=PredictionResponse)
-async def predict(request: Request, payload: TransactionRequest) -> PredictionResponse:
+async def _score_transaction(
+    request: Request, payload: TransactionRequest
+) -> PredictionResponse:
     predictor: FraudPredictor = request.app.state.predictor
     feature_store: OnlineFeatureStore = request.app.state.feature_store
 
@@ -411,6 +440,8 @@ async def predict(request: Request, payload: TransactionRequest) -> PredictionRe
         velocity_context={k: float(v) for k, v in velocity_context.items()},
     )
 
+    FRAUD_PREDICTIONS_TOTAL.labels(risk_level=response.risk_level).inc()
+
     log_record = {
         "logged_at_utc": datetime.now(UTC).isoformat(),
         "request": payload.model_dump(mode="json"),
@@ -434,3 +465,35 @@ async def predict(request: Request, payload: TransactionRequest) -> PredictionRe
     )
 
     return response
+
+
+@app.post("/api/v1/predict", response_model=PredictionResponse)
+async def predict(
+    request: Request,
+    payload: TransactionRequest,
+    _: str = Depends(require_api_key),
+) -> PredictionResponse:
+    return await _score_transaction(request, payload)
+
+
+@app.post("/api/v1/predict/batch", response_model=BatchPredictionResponse)
+async def predict_batch(
+    request: Request,
+    payload: BatchPredictionRequest,
+    _: str = Depends(require_api_key),
+) -> BatchPredictionResponse:
+    started = time.perf_counter()
+    predictions: list[PredictionResponse] = []
+    for tx in payload.transactions:
+        predictions.append(await _score_transaction(request, tx))
+    total_ms = (time.perf_counter() - started) * 1000.0
+
+    summary = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0, "total": len(predictions)}
+    for pred in predictions:
+        summary[pred.risk_level] = summary.get(pred.risk_level, 0) + 1
+
+    return BatchPredictionResponse(
+        predictions=predictions,
+        total_processing_time_ms=total_ms,
+        summary=summary,
+    )

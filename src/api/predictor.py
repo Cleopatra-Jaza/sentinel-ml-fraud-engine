@@ -52,7 +52,14 @@ class FraudPredictor:
         self.best_model = joblib.load(model_path)
         self.metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         self.feature_names = list(self.metadata.get("feature_names", ALL_MODEL_FEATURES))
-        self.optimal_threshold = float(self.metadata.get("optimal_threshold", 0.5))
+        threshold = self.metadata.get("optimal_threshold", 0.5)
+        try:
+            self.optimal_threshold = float(threshold)
+        except (TypeError, ValueError):
+            logger.warning(
+                f"Invalid optimal_threshold={threshold!r} in metadata; falling back to 0.5"
+            )
+            self.optimal_threshold = 0.5
         self.model_name = str(self.metadata.get("winner_model", "unknown"))
 
         self.onnx_session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])

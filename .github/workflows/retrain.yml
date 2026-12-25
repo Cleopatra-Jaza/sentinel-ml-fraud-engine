@@ -1,0 +1,69 @@
+name: Retrain on Drift
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1" # Weekly Monday 06:00 UTC
+
+jobs:
+  drift-check-and-retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Generate reference data
+        run: python -m src.data.ingest
+
+      - name: Run drift monitoring
+        env:
+          MLFLOW_HTTP_REQUEST_TIMEOUT: "5"
+          MLFLOW_HTTP_REQUEST_MAX_RETRIES: "1"
+        run: python -m src.monitoring.drift
+
+      - name: Evaluate drift gate
+        id: drift_gate
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          summary_path = Path('reports/drift_summary.json')
+          drift = False
+          if summary_path.exists():
+              summary = json.loads(summary_path.read_text(encoding='utf-8'))
+              drift = bool(summary.get('dataset_drift_detected', False))
+              print(f"dataset_drift_detected={drift}")
+          else:
+              print("drift summary not found; defaulting to drift=false")
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              f.write(f"drift_detected={'true' if drift else 'false'}\n")
+          PY
+
+      - name: Retrain model (conditional)
+        if: steps.drift_gate.outputs.drift_detected == 'true'
+        env:
+          MLFLOW_HTTP_REQUEST_TIMEOUT: "5"
+          MLFLOW_HTTP_REQUEST_MAX_RETRIES: "1"
+        run: python -m src.training.train
+
+      - name: Upload drift artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-reports
+          path: |
+            reports/drift_report.html
+            reports/drift_summary.json
+          if-no-files-found: warn

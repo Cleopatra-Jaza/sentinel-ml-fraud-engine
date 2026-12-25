@@ -145,7 +145,7 @@ uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
 ## Docker Compose Stack
 
 ```powershell
-# Build and start Redis + MLflow + API
+# Build and start Redis + MLflow + API + Prometheus + Grafana
 docker compose up --build
 
 # Stop
@@ -153,15 +153,26 @@ docker compose down
 ```
 
 Services:
-- API: `http://localhost:8000` (`/health`, `/docs`)
+- API: `http://localhost:8000` (`/health`, `/docs`, `/metrics`)
 - MLflow: `http://localhost:5000`
 - Redis: `localhost:6379`
+- Prometheus: `http://localhost:9090` (scrapes API `/metrics` every 5s)
+- Grafana: `http://localhost:3000` (default login: `admin` / `admin`)
 
 ## API Example (PowerShell / curl)
+
+### Authentication
+Protected endpoints require `X-API-Key`.
+- Header: `X-API-Key: <key>`
+- Config: `SENTINEL_API_KEY` environment variable (default: `dev-secret-key` for local dev/tests)
+- Public endpoints: `GET /health`, `GET /metrics`, `GET /`
+
+### Single Prediction (`POST /api/v1/predict`)
 
 ```powershell
 curl -X POST "http://localhost:8000/api/v1/predict" `
   -H "Content-Type: application/json" `
+  -H "X-API-Key: dev-secret-key" `
   -d '{
     "transaction_id": "TXN_API_0001",
     "user_id": "USR_000123",
@@ -175,7 +186,46 @@ curl -X POST "http://localhost:8000/api/v1/predict" `
   }'
 ```
 
-Example response fields:
+### Batch Prediction (`POST /api/v1/predict/batch`)
+
+```powershell
+curl -X POST "http://localhost:8000/api/v1/predict/batch" `
+  -H "Content-Type: application/json" `
+  -H "X-API-Key: dev-secret-key" `
+  -d '{
+    "transactions": [
+      {
+        "transaction_id": "TXN_BATCH_001",
+        "user_id": "USR_000123",
+        "timestamp": "2025-01-15T02:30:00Z",
+        "amount": 42.50,
+        "merchant_category": "grocery",
+        "card_type": "debit",
+        "device_trust_score": 0.92,
+        "ip_country_match": 1,
+        "distance_from_home_km": 3.2
+      },
+      {
+        "transaction_id": "TXN_BATCH_002",
+        "user_id": "USR_000123",
+        "timestamp": "2025-01-15T02:40:00Z",
+        "amount": 9500.0,
+        "merchant_category": "crypto_exchange",
+        "card_type": "virtual",
+        "device_trust_score": 0.12,
+        "ip_country_match": 0,
+        "distance_from_home_km": 420.0
+      }
+    ]
+  }'
+```
+
+Batch response includes:
+- `predictions[]` (same schema as single prediction response)
+- `total_processing_time_ms`
+- `summary` risk counts (`LOW`, `MEDIUM`, `HIGH`, `CRITICAL`, `total`)
+
+Example response fields (single prediction):
 - `fraud_probability`, `is_fraud`, `risk_level`, `threshold_used`
 - `latency_ms`
 - `top_risk_reasons` (feature-level SHAP/contribution explanations)
@@ -192,7 +242,40 @@ Outputs:
 - `reports/drift_report.html` (interactive Evidently report)
 - `reports/drift_summary.json` (machine-readable summary: drift flag/count/share + feature drift scores)
 
+## Observability (Prometheus + Grafana)
+
+- **Prometheus** (`http://localhost:9090`): scrapes the API `GET /metrics` endpoint every 5s (`configs/prometheus.yml`, target `api:8000`).
+- **Grafana** (`http://localhost:3000`): default credentials `admin` / `admin`; add Prometheus datasource (`http://prometheus:9090`) to visualize API metrics.
+- **API metrics exposed**: standard FastAPI HTTP request metrics (count/latency/status) via `prometheus-fastapi-instrumentator` plus custom `fraud_predictions_total{risk_level="..."}` counter.
+
+## Cost-Based Threshold Optimization
+
+- During training, the winning model's decision threshold is optimized on the **validation** split (not test) by minimizing business cost:
+  - `Cost = (False_Negatives * 500) + (False_Positives * 10)` (configurable in `configs/config.yaml` under `training.cost_fn` / `training.cost_fp`)
+- The selected `optimal_threshold` and threshold details are saved to `artifacts/model_metadata.json`.
+- The API (`FraudPredictor`) loads `optimal_threshold` from metadata at startup (no hardcoded 0.5 decision threshold).
+
+## Load Test Benchmarks (Locust)
+
+Run locally (API must be running):
+
+```powershell
+pip install -e ".[dev]"
+locust -f tests/load/locustfile.py --host http://localhost:8000
+```
+
+Scenario mix:
+- 80% low-risk grocery transactions
+- 20% high-risk crypto velocity transactions
+- Randomized `user_id`s, `X-API-Key` auth header included
+
+| Scenario | Users | Spawn Rate | RPS | P50 Latency (ms) | P95 Latency (ms) | Error Rate |
+|---|---:|---:|---:|---:|---:|---:|
+| Local (placeholder) | TBD | TBD | TBD | TBD | TBD | TBD |
+| Docker Compose (placeholder) | TBD | TBD | TBD | TBD | TBD | TBD |
+
 ## Notes / Production Considerations
 - The Redis feature store uses an **in-memory fallback** when Redis is unavailable (keeps local tests/dev reliable); production deployments should run with Redis healthy.
 - Training logs to MLflow when reachable and falls back to a local SQLite-backed MLflow store when unavailable.
 - Inference logs are appended to `data/processed/inference_logs.jsonl` to support production drift monitoring.
+- Set a strong `SENTINEL_API_KEY` in production (do not use the dev default).

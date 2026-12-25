@@ -9,8 +9,11 @@ from fastapi.testclient import TestClient
 # Ensure local fallback behavior is deterministic in tests.
 os.environ.setdefault("REDIS_HOST", "127.0.0.1")
 os.environ.setdefault("REDIS_PORT", "6399")  # unlikely to be used; app falls back if unavailable
+os.environ.setdefault("SENTINEL_API_KEY", "dev-secret-key")
 
 from src.api.main import app  # noqa: E402
+
+API_KEY_HEADER = {"X-API-Key": os.environ["SENTINEL_API_KEY"]}
 
 
 def _payload(*, txn_id: str, user_id: str, amount: float, ts: datetime) -> dict:
@@ -38,10 +41,25 @@ def test_health_and_prediction_and_velocity_and_validation() -> None:
         assert "redis_connected" in health_body
         assert isinstance(health_body["model_name"], str)
 
-        # High-risk prediction
+        # Unauthorized / missing key
         base_ts = datetime(2025, 1, 15, 2, 30, tzinfo=UTC)
+        no_key = client.post(
+            "/api/v1/predict",
+            json=_payload(txn_id="TXN_TEST_001", user_id="USR_TEST_001", amount=9500.0, ts=base_ts),
+        )
+        assert no_key.status_code == 401
+
+        bad_key = client.post(
+            "/api/v1/predict",
+            headers={"X-API-Key": "wrong-key"},
+            json=_payload(txn_id="TXN_TEST_001", user_id="USR_TEST_001", amount=9500.0, ts=base_ts),
+        )
+        assert bad_key.status_code == 401
+
+        # High-risk prediction
         resp1 = client.post(
             "/api/v1/predict",
+            headers=API_KEY_HEADER,
             json=_payload(txn_id="TXN_TEST_001", user_id="USR_TEST_001", amount=9500.0, ts=base_ts),
         )
         assert resp1.status_code == 200
@@ -60,6 +78,7 @@ def test_health_and_prediction_and_velocity_and_validation() -> None:
         # Velocity accumulation for same user: second tx is 10 minutes later.
         resp2 = client.post(
             "/api/v1/predict",
+            headers=API_KEY_HEADER,
             json=_payload(
                 txn_id="TXN_TEST_002",
                 user_id="USR_TEST_001",
@@ -77,5 +96,36 @@ def test_health_and_prediction_and_velocity_and_validation() -> None:
 
         # Pydantic validation rejection (amount <= 0)
         bad = _payload(txn_id="TXN_BAD_001", user_id="USR_TEST_001", amount=0.0, ts=base_ts)
-        resp_bad = client.post("/api/v1/predict", json=bad)
+        resp_bad = client.post("/api/v1/predict", headers=API_KEY_HEADER, json=bad)
         assert resp_bad.status_code == 422
+
+
+def test_batch_predict_and_metrics() -> None:
+    with TestClient(app) as client:
+        base_ts = datetime(2025, 2, 1, 12, 0, tzinfo=UTC)
+        batch_payload = {
+            "transactions": [
+                _payload(txn_id="TXN_BATCH_001", user_id="USR_BATCH_1", amount=25.0, ts=base_ts),
+                _payload(
+                    txn_id="TXN_BATCH_002",
+                    user_id="USR_BATCH_1",
+                    amount=9800.0,
+                    ts=base_ts + timedelta(minutes=2),
+                ),
+            ]
+        }
+
+        unauth = client.post("/api/v1/predict/batch", json=batch_payload)
+        assert unauth.status_code == 401
+
+        resp = client.post("/api/v1/predict/batch", headers=API_KEY_HEADER, json=batch_payload)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert len(body["predictions"]) == 2
+        assert body["total_processing_time_ms"] > 0
+        assert body["summary"]["total"] == 2
+        assert sum(body["summary"][k] for k in ["LOW", "MEDIUM", "HIGH", "CRITICAL"]) == 2
+
+        metrics = client.get("/metrics")
+        assert metrics.status_code == 200
+        assert "fraud_predictions_total" in metrics.text

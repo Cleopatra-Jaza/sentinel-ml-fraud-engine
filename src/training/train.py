@@ -64,6 +64,49 @@ def _optimal_f1_threshold(y_true: np.ndarray, y_proba: np.ndarray) -> float:
     return float(thresholds[best_idx])
 
 
+def _cost_optimal_threshold(
+    y_true: np.ndarray,
+    y_proba: np.ndarray,
+    cost_fn: float = 500.0,
+    cost_fp: float = 10.0,
+) -> tuple[float, dict[str, float]]:
+    """Choose threshold that minimizes business cost on validation data.
+
+    Cost = (False_Negatives * cost_fn) + (False_Positives * cost_fp)
+    """
+    thresholds = np.unique(np.asarray(y_proba, dtype=float))
+    if len(thresholds) == 0:
+        return 0.5, {"threshold": 0.5, "cost": 0.0, "fp": 0.0, "fn": 0.0}
+    # Evaluate a bounded grid including edges for stability and speed.
+    if len(thresholds) > 512:
+        thresholds = np.quantile(y_proba, np.linspace(0.0, 1.0, 512))
+
+    y_true = np.asarray(y_true).astype(int)
+    y_proba = np.asarray(y_proba, dtype=float)
+    best_threshold = 0.5
+    best_cost = float("inf")
+    best_fp = 0
+    best_fn = 0
+    for threshold in thresholds:
+        y_pred = (y_proba >= float(threshold)).astype(int)
+        fp = int(np.sum((y_pred == 1) & (y_true == 0)))
+        fn = int(np.sum((y_pred == 0) & (y_true == 1)))
+        cost = (fn * float(cost_fn)) + (fp * float(cost_fp))
+        if cost < best_cost:
+            best_cost = cost
+            best_threshold = float(threshold)
+            best_fp = fp
+            best_fn = fn
+    return best_threshold, {
+        "threshold": float(best_threshold),
+        "cost": float(best_cost),
+        "fp": float(best_fp),
+        "fn": float(best_fn),
+        "cost_fn": float(cost_fn),
+        "cost_fp": float(cost_fp),
+    }
+
+
 def _evaluate(
     model: Any, x: np.ndarray, y_true: np.ndarray, threshold: float | None = None
 ) -> dict[str, float]:
@@ -108,6 +151,7 @@ def _tune_xgboost(
     y_val: np.ndarray,
     seed: int,
     n_trials: int,
+    n_jobs: int = 1,
 ) -> tuple[dict[str, Any], float]:
     pos = float(np.sum(y_train == 1))
     neg = float(np.sum(y_train == 0))
@@ -127,7 +171,7 @@ def _tune_xgboost(
             "eval_metric": "aucpr",
             "objective": "binary:logistic",
             "random_state": seed,
-            "n_jobs": -1,
+            "n_jobs": n_jobs,
             "tree_method": "hist",
         }
         model = xgb.XGBClassifier(**params)
@@ -144,7 +188,7 @@ def _tune_xgboost(
             "eval_metric": "aucpr",
             "objective": "binary:logistic",
             "random_state": seed,
-            "n_jobs": -1,
+            "n_jobs": n_jobs,
             "tree_method": "hist",
         }
     )
@@ -158,6 +202,7 @@ def _tune_lightgbm(
     y_val: np.ndarray,
     seed: int,
     n_trials: int,
+    n_jobs: int = 1,
 ) -> tuple[dict[str, Any], float]:
     def objective(trial: optuna.Trial) -> float:
         params = {
@@ -172,7 +217,7 @@ def _tune_lightgbm(
             "is_unbalance": True,
             "objective": "binary",
             "random_state": seed,
-            "n_jobs": -1,
+            "n_jobs": n_jobs,
             "verbose": -1,
         }
         model = lgb.LGBMClassifier(**params)
@@ -193,7 +238,7 @@ def _tune_lightgbm(
             "is_unbalance": True,
             "objective": "binary",
             "random_state": seed,
-            "n_jobs": -1,
+            "n_jobs": n_jobs,
             "verbose": -1,
         }
     )
@@ -359,7 +404,19 @@ def _log_candidate_run(
                 )
 
 
-def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
+def _load_existing_champion(metadata_path: Path) -> dict[str, Any] | None:
+    if not metadata_path.exists():
+        return None
+    try:
+        return json.loads(metadata_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning(
+            f"Could not read existing champion metadata ({exc}); treating as no champion."
+        )
+        return None
+
+
+def run_training(config_path: str = "configs/config.yaml", force: bool = False) -> dict[str, Any]:
     cfg = load_config(config_path)
     artifacts_dir = _ensure_dirs()
 
@@ -390,18 +447,19 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
     x_val = _feature_frame(preprocessor.transform(x_val_raw), feature_names)
     x_test = _feature_frame(preprocessor.transform(x_test_raw), feature_names)
 
-    preprocessor_path = artifacts_dir / "preprocessor.joblib"
-    joblib.dump(preprocessor, preprocessor_path)
-    logger.info(f"Saved preprocessor to {preprocessor_path}")
-
     _set_mlflow(cfg.mlflow.tracking_uri, cfg.mlflow.experiment_name)
 
-    n_trials = 5
+    n_trials = int(getattr(cfg.training, "n_trials", 12))
+    n_jobs = int(getattr(cfg.training, "n_jobs", 1))
+    cost_fn = float(getattr(cfg.training, "cost_fn", 500.0))
+    cost_fp = float(getattr(cfg.training, "cost_fp", 10.0))
     seed = cfg.project.random_seed
     candidates: list[dict[str, Any]] = []
 
     logger.info("Tuning XGBoost (maximizing validation PR-AUC)...")
-    xgb_params, xgb_val_pr_auc = _tune_xgboost(x_train, y_train, x_val, y_val, seed, n_trials)
+    xgb_params, xgb_val_pr_auc = _tune_xgboost(
+        x_train, y_train, x_val, y_val, seed, n_trials, n_jobs=n_jobs
+    )
     xgb_model = _fit_best_model("xgboost", xgb_params, x_train, y_train, x_val, y_val)
     xgb_test_metrics = _evaluate(xgb_model, x_test, y_test)
     candidates.append(
@@ -419,7 +477,9 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
 
     logger.info("Tuning LightGBM (maximizing validation PR-AUC)...")
     try:
-        lgb_params, lgb_val_pr_auc = _tune_lightgbm(x_train, y_train, x_val, y_val, seed, n_trials)
+        lgb_params, lgb_val_pr_auc = _tune_lightgbm(
+            x_train, y_train, x_val, y_val, seed, n_trials, n_jobs=n_jobs
+        )
         lgb_model = _fit_best_model("lightgbm", lgb_params, x_train, y_train, x_val, y_val)
         lgb_test_metrics = _evaluate(lgb_model, x_test, y_test)
         candidates.append(
@@ -436,11 +496,31 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
             f"{lgb_val_pr_auc:.6f} test PR-AUC={lgb_test_metrics['pr_auc']:.6f}"
         )
     except Exception as exc:
-        logger.warning(f"LightGBM tuning/training failed ({exc}); continuing with XGBoost only.")
+        logger.warning(
+            f"LightGBM tuning/training failed ({exc}); continuing with XGBoost-only candidate. "
+            "Benchmark table remains valid for successful candidates."
+        )
 
     winner = max(candidates, key=lambda c: c["test_metrics"]["pr_auc"])
     logger.success(
         f"Winning model: {winner['name']} (test PR-AUC={winner['test_metrics']['pr_auc']:.6f})"
+    )
+
+    # Cost-based threshold optimization on validation set for the winning model.
+    winner_val_proba = winner["model"].predict_proba(x_val)[:, 1]
+    optimal_threshold, threshold_details = _cost_optimal_threshold(
+        y_val, winner_val_proba, cost_fn=cost_fn, cost_fp=cost_fp
+    )
+    winner["test_metrics"] = _evaluate(winner["model"], x_test, y_test, threshold=optimal_threshold)
+    winner["test_metrics"]["f1_optimal_threshold"] = float(
+        _optimal_f1_threshold(y_test, winner["model"].predict_proba(x_test)[:, 1])
+    )
+    winner["test_metrics"]["optimal_threshold"] = float(optimal_threshold)
+    logger.info(
+        "Selected cost-optimized threshold on validation set: "
+        f"threshold={optimal_threshold:.6f} cost={threshold_details['cost']:.2f} "
+        f"(fn={int(threshold_details['fn'])}, fp={int(threshold_details['fp'])}, "
+        f"cost_fn={cost_fn:.2f}, cost_fp={cost_fp:.2f})"
     )
 
     # Log candidate runs; log/register the winning model.
@@ -454,6 +534,42 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
             model=candidate["model"],
             log_model=(candidate["name"] == winner["name"]),
         )
+
+    metadata_path = artifacts_dir / "model_metadata.json"
+    existing_champion = _load_existing_champion(metadata_path)
+    existing_pr_auc = None
+    if existing_champion:
+        existing_pr_auc = (
+            (existing_champion.get("winner_test_metrics") or {}).get("pr_auc")
+            or existing_champion.get("test_pr_auc")
+        )
+        try:
+            existing_pr_auc = float(existing_pr_auc) if existing_pr_auc is not None else None
+        except (TypeError, ValueError):
+            existing_pr_auc = None
+
+    new_pr_auc = float(winner["test_metrics"]["pr_auc"])
+    promote = force or existing_pr_auc is None or new_pr_auc >= float(existing_pr_auc)
+    if not promote:
+        logger.warning(
+            "Champion gate: skipping artifact promotion. "
+            f"New test_pr_auc={new_pr_auc:.6f} < "
+            f"champion test_pr_auc={float(existing_pr_auc):.6f}. "
+            "Use --force to override."
+        )
+        return {
+            "winner": winner["name"],
+            "promoted": False,
+            "force": force,
+            "test_metrics": winner["test_metrics"],
+            "threshold_details": threshold_details,
+            "artifacts_dir": str(artifacts_dir),
+            "existing_champion_pr_auc": existing_pr_auc,
+        }
+
+    preprocessor_path = artifacts_dir / "preprocessor.joblib"
+    joblib.dump(preprocessor, preprocessor_path)
+    logger.info(f"Saved preprocessor to {preprocessor_path}")
 
     onnx_path = artifacts_dir / "fraud_model.onnx"
     _export_onnx(winner["model"], winner["name"], x_train.shape[1], onnx_path)
@@ -475,23 +591,40 @@ def run_training(config_path: str = "configs/config.yaml") -> dict[str, Any]:
         "feature_names": list(ALL_MODEL_FEATURES),
         "numeric_features": list(NUMERIC_FEATURES),
         "categorical_features": list(CATEGORICAL_FEATURES),
-        "optimal_threshold": float(winner["test_metrics"]["optimal_threshold"]),
+        "optimal_threshold": float(optimal_threshold),
+        "threshold_optimization": threshold_details,
         "winner_model": winner["name"],
         "winner_test_metrics": {k: float(v) for k, v in winner["test_metrics"].items()},
         "onnx_verification": onnx_check,
+        "promoted_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    metadata_path = artifacts_dir / "model_metadata.json"
     metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
     logger.info(f"Saved model metadata to {metadata_path}")
 
     return {
         "winner": winner["name"],
+        "promoted": True,
+        "force": force,
         "test_metrics": winner["test_metrics"],
         "onnx_verification": onnx_check,
+        "threshold_details": threshold_details,
         "artifacts_dir": str(artifacts_dir),
+        "existing_champion_pr_auc": existing_pr_auc,
     }
 
 
 if __name__ == "__main__":
-    result = run_training()
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Train and optionally promote fraud model artifacts."
+    )
+    parser.add_argument("--config", default="configs/config.yaml", help="Path to config YAML")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Promote artifacts even if challenger test PR-AUC is below champion.",
+    )
+    args = parser.parse_args()
+    result = run_training(config_path=args.config, force=args.force)
     logger.success(f"Training complete: {json.dumps(result, default=str)}")
