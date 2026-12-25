@@ -75,3 +75,41 @@ class FeedbackResponse(BaseModel):
     actual_is_fraud: bool
     analyst_id: str
     recorded_at_utc: datetime
+
+
+class BillingUsageResponse(BaseModel):
+    tenant_id: str
+    plan: str
+    billing_period: str
+    total_requests: int
+    rule_fast_passes: int
+    ml_inferences: int
+    fraud_blocked_count: int
+    included_quota: int
+    overage_units: int
+    estimated_bill_usd: float
+
+
+class GatewayWebhookRequest(BaseModel):
+    provider: Literal["stripe", "shopify", "payhere", "generic"]
+    event_id: str
+    customer_id: str
+    amount: float = Field(gt=0, le=1_000_000)
+    currency: str = "USD"
+    payment_method: str = "card"
+    billing_country: str = "US"
+    ip_country: str = "US"
+    device_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    timestamp: datetime | None = None
+
+
+class GatewayWebhookResponse(BaseModel):
+    provider: str
+    event_id: str
+    customer_id: str
+    decision: Literal["APPROVE", "REVIEW", "DECLINE"]
+    risk_level: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    fraud_probability: float
+    transaction_id: str
+    mapped_transaction: TransactionRequest
+    prediction: PredictionResponse

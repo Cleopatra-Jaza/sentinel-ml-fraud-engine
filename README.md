@@ -276,6 +276,34 @@ Scenario mix:
 
 > Measured with: `locust -f tests/load/locustfile.py --host http://127.0.0.1:8001 --headless -u 20 -r 5 --run-time 20s --only-summary` (local dev machine, in-memory feature store, warm model).
 
+## Commercial SaaS & Multi-Tenant Capabilities
+
+### Multi-Tenancy
+- `src/api/tenants.py` provides `TenantConfig` + `TenantRegistry` (loads `configs/tenants.json` when present, with built-in defaults).
+- Built-in tenants: `dev-secret-key` (`tenant_default`, enterprise, 1000 req/min, model default threshold, $15,000 hard-block) and `demo-starter-key` (`tenant_starter`, starter, 60 req/min, custom threshold `0.65`, $5,000 hard-block).
+- `X-API-Key` auth resolves tenant context per request; Redis velocity keys are tenant-isolated (`tenant:{tenant_id}:user:{user_id}:...`) to prevent cross-tenant data leakage.
+- Sliding-window per-tenant rate limiting enforces plan quotas (Redis-backed with in-memory fallback) and returns `429 Too Many Requests` when exceeded.
+- Tenant-specific controls apply in-line: `custom_threshold` (predictor decision boundary) and `hard_block_amount` (rule engine hard-block).
+
+### Usage Metering
+- `src/api/billing.py` meters monthly usage per tenant (`total_requests`, `rule_fast_passes`, `ml_inferences`, `fraud_blocked_count`) and persists to `data/processed/tenant_usage.json`.
+- Prometheus counter `tenant_api_requests_total{tenant_id,plan}` tracks tenant traffic for observability/billing reconciliation.
+- `GET /api/v1/billing/usage` (authenticated) returns current billing period, plan tier, included quota, overage units, and estimated bill (USD).
+
+### Payment Gateway Adapters
+- `POST /api/v1/webhooks/gateway` (authenticated) accepts normalized checkout/payment events from `stripe`, `shopify`, `payhere`, or `generic` providers.
+- Adapter maps gateway fields into the internal transaction schema (merchant/card/risk signals, cold-start `device_score` baseline) and scores through the same hybrid rule+ML engine.
+- Returns an actionable decision: `APPROVE`, `REVIEW`, or `DECLINE` (with mapped transaction and full prediction payload).
+- Prometheus counter `gateway_webhook_events_total{provider,decision}` tracks gateway integration traffic.
+- For `CRITICAL` fraud decisions on tenants with `webhook_url` configured, `src/api/main.py` dispatches a non-blocking signed JSON alert (`X-Sentinel-Signature` HMAC-SHA256, `SENTINEL_WEBHOOK_SECRET`) without impacting inference latency.
+
+### Self-Serve Merchant Portal
+- `src/dashboard/app.py` is a multi-tab Streamlit SaaS portal with sidebar tenant login (Enterprise/Starter presets or custom `X-API-Key`).
+- **Tab 1: Real-Time Risk Scorer** — interactive scoring with `decision_source`, tenant threshold, velocity context, and SHAP explanations.
+- **Tab 2: Analyst Review Queue (HITL)** — reviews flagged transactions from `data/processed/inference_logs.jsonl` and records "Confirm Fraud" / "Mark Legitimate" feedback.
+- **Tab 3: Usage & Billing Portal** — shows tenant plan, rate limit/quota, monthly scored requests, fraud-prevented value, and estimated SaaS invoice.
+- **Tab 4: Gateway & Webhook Simulator** — simulates Stripe/Shopify/PayHere checkout payloads and displays `APPROVE / REVIEW / DECLINE` decisions.
+
 ## Enterprise Architecture Extensions
 
 ### Hybrid Rule+ML Engine

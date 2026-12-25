@@ -490,9 +490,16 @@ class FraudPredictor:
         velocity_context: dict[str, float],
         timeout_ms: float = 50.0,
         shadow_disagreement_counter: Any | None = None,
+        custom_threshold: float | None = None,
     ) -> dict[str, Any]:
         if not self.is_loaded:
             raise RuntimeError("FraudPredictor is not loaded.")
+
+        threshold = (
+            float(custom_threshold)
+            if custom_threshold is not None
+            else float(self.optimal_threshold)
+        )
 
         features_df = self._build_feature_frame(request, velocity_context)
         transformed = np.asarray(self.preprocessor.transform(features_df), dtype=np.float32)
@@ -515,14 +522,14 @@ class FraudPredictor:
             top_risk_reasons = self._fallback_reasons(request, velocity_context)
             return {
                 "fraud_probability": fraud_probability,
-                "is_fraud": bool(fraud_probability >= self.optimal_threshold),
+                "is_fraud": bool(fraud_probability >= threshold),
                 "risk_level": self._risk_level(fraud_probability),
-                "threshold_used": float(self.optimal_threshold),
+                "threshold_used": float(threshold),
                 "top_risk_reasons": top_risk_reasons,
                 "decision_source": "CIRCUIT_BREAKER_FALLBACK",
             }
 
-        is_fraud = bool(fraud_probability >= self.optimal_threshold)
+        is_fraud = bool(fraud_probability >= threshold)
         top_risk_reasons = self._build_top_risk_factors(transformed, request, velocity_context)
 
         # Shadow comparison is async/non-blocking and never alters champion response.
@@ -538,7 +545,7 @@ class FraudPredictor:
             "fraud_probability": fraud_probability,
             "is_fraud": is_fraud,
             "risk_level": self._risk_level(fraud_probability),
-            "threshold_used": float(self.optimal_threshold),
+            "threshold_used": float(threshold),
             "top_risk_reasons": top_risk_reasons,
             "decision_source": decision_source,
         }

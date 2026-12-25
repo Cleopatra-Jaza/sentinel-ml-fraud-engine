@@ -65,6 +65,10 @@ class OnlineFeatureStore:
     def redis_connected(self) -> bool:
         return self._redis_connected
 
+    @property
+    def redis_client(self) -> Any | None:
+        return self._redis if self._redis_connected else None
+
     @staticmethod
     def _to_epoch_seconds(timestamp: datetime) -> float:
         ts = timestamp
@@ -74,14 +78,18 @@ class OnlineFeatureStore:
         return float(ts.timestamp())
 
     async def get_and_update_user_velocity(
-        self, user_id: str, timestamp: datetime, amount: float
+        self,
+        user_id: str,
+        timestamp: datetime,
+        amount: float,
+        tenant_id: str = "tenant_default",
     ) -> dict[str, float]:
         """Compute velocity features before recording the current transaction."""
         ts = self._to_epoch_seconds(timestamp)
         if self._redis_connected and self._redis is not None:
             try:
                 return await self._get_and_update_redis(
-                    user_id=user_id, ts=ts, amount=float(amount)
+                    tenant_id=tenant_id, user_id=user_id, ts=ts, amount=float(amount)
                 )
             except Exception as exc:
                 logger.warning(
@@ -90,14 +98,16 @@ class OnlineFeatureStore:
                 )
                 self._redis_connected = False
                 self._redis = None
-        return self._get_and_update_memory(user_id=user_id, ts=ts, amount=float(amount))
+        return self._get_and_update_memory(
+            tenant_id=tenant_id, user_id=user_id, ts=ts, amount=float(amount)
+        )
 
     async def _get_and_update_redis(
-        self, user_id: str, ts: float, amount: float
+        self, tenant_id: str, user_id: str, ts: float, amount: float
     ) -> dict[str, float]:
         assert self._redis is not None
-        zset_key = f"user:{user_id}:tx_ts"
-        stats_key = f"user:{user_id}:stats"
+        zset_key = f"tenant:{tenant_id}:user:{user_id}:tx_ts"
+        stats_key = f"tenant:{tenant_id}:user:{user_id}:stats"
 
         pipe = self._redis.pipeline(transaction=True)
         pipe.zcount(zset_key, ts - 3600, f"({ts}")
@@ -149,9 +159,12 @@ class OnlineFeatureStore:
             "amount_to_user_avg_ratio": float(amount_to_user_avg_ratio),
         }
 
-    def _get_and_update_memory(self, user_id: str, ts: float, amount: float) -> dict[str, float]:
+    def _get_and_update_memory(
+        self, tenant_id: str, user_id: str, ts: float, amount: float
+    ) -> dict[str, float]:
+        state_key = f"{tenant_id}:{user_id}"
         state = self._memory.setdefault(
-            user_id,
+            state_key,
             {"events": [], "tx_count_total": 0.0, "amount_sum_total": 0.0, "last_tx_ts": None},
         )
         events: list[tuple[float, float]] = state["events"]

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import time
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from urllib import request as urlrequest
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Security
 from fastapi.responses import HTMLResponse
@@ -17,19 +20,24 @@ from loguru import logger
 from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from src.api.billing import TENANT_API_REQUESTS_TOTAL, BillingMeter
 from src.api.feature_store import OnlineFeatureStore
 from src.api.predictor import FraudPredictor
 from src.api.rules import RuleEngine
 from src.api.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
+    BillingUsageResponse,
     FeedbackRequest,
     FeedbackResponse,
+    GatewayWebhookRequest,
+    GatewayWebhookResponse,
     HealthResponse,
     PredictionResponse,
     TransactionRequest,
 )
 from src.api.security import hash_pii
+from src.api.tenants import TenantConfig, TenantRateLimiter, TenantRegistry
 from src.features.engineering import ALL_MODEL_FEATURES
 from src.utils.config import load_config
 
@@ -64,21 +72,106 @@ ANALYST_FEEDBACK_TOTAL = Counter(
     "Total analyst-verified ground-truth feedback labels",
     ["label"],
 )
+# Imported for registration at module import time.
+_TENANT_API_REQUESTS_TOTAL = TENANT_API_REQUESTS_TOTAL
+GATEWAY_WEBHOOK_EVENTS_TOTAL = Counter(
+    "gateway_webhook_events_total",
+    "Total gateway webhook events by provider and decision",
+    ["provider", "decision"],
+)
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_api_key(api_key: str | None = Security(api_key_header)) -> str:
-    expected = os.getenv("SENTINEL_API_KEY", "dev-secret-key")
-    if not api_key or api_key != expected:
+def _webhook_secret() -> str:
+    return os.getenv("SENTINEL_WEBHOOK_SECRET", "dev-webhook-secret")
+
+
+def _dispatch_critical_alert(
+    tenant: TenantConfig, response: PredictionResponse, request_payload: dict[str, Any]
+) -> None:
+    if not tenant.webhook_url or response.risk_level != "CRITICAL":
+        return
+    payload = {
+        "event": "fraud.alert.critical",
+        "sent_at_utc": datetime.now(UTC).isoformat(),
+        "tenant_id": tenant.tenant_id,
+        "plan": tenant.plan,
+        "transaction_id": response.transaction_id,
+        "user_token": hash_pii(response.user_id),
+        "risk_level": response.risk_level,
+        "fraud_probability": response.fraud_probability,
+        "is_fraud": response.is_fraud,
+        "decision_source": response.decision_source,
+        "threshold_used": response.threshold_used,
+        "amount": request_payload.get("amount"),
+        "merchant_category": request_payload.get("merchant_category"),
+    }
+    body = json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
+    signature = hmac.new(_webhook_secret().encode("utf-8"), body, hashlib.sha256).hexdigest()
+    req = urlrequest.Request(
+        tenant.webhook_url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-Sentinel-Signature": f"sha256={signature}",
+            "X-Sentinel-Event": "fraud.alert.critical",
+        },
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(req, timeout=2) as resp:  # noqa: S310 - tenant-configured URL
+            resp.read()
+    except Exception as exc:
+        logger.warning(f"Critical alert webhook dispatch failed for {tenant.tenant_id}: {exc}")
+
+
+def _schedule_critical_alert(
+    app: FastAPI,
+    tenant: TenantConfig,
+    response: PredictionResponse,
+    request_payload: dict[str, Any],
+) -> None:
+    if not tenant.webhook_url or response.risk_level != "CRITICAL":
+        return
+    executor: ThreadPoolExecutor = app.state.webhook_executor
+    try:
+        executor.submit(_dispatch_critical_alert, tenant, response, dict(request_payload))
+    except Exception as exc:
+        logger.warning(f"Failed to schedule webhook alert: {exc}")
+
+
+async def require_tenant(
+    request: Request, api_key: str | None = Security(api_key_header)
+) -> TenantConfig:
+    registry: TenantRegistry = request.app.state.tenant_registry
+    tenant = registry.resolve(api_key)
+    if tenant is None:
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
-    return api_key
+
+    limiter: TenantRateLimiter = request.app.state.rate_limiter
+    feature_store: OnlineFeatureStore = request.app.state.feature_store
+    allowed, remaining = await limiter.check_and_consume(
+        tenant, redis_client=feature_store.redis_client
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit exceeded for tenant {tenant.tenant_id}",
+            headers={"Retry-After": "60", "X-RateLimit-Remaining": str(remaining)},
+        )
+    request.state.tenant = tenant
+    return tenant
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cfg = load_config("configs/config.yaml")
     app.state.settings = cfg
+    app.state.tenant_registry = TenantRegistry("configs/tenants.json")
+    app.state.rate_limiter = TenantRateLimiter()
+    app.state.billing_meter = BillingMeter("data/processed/tenant_usage.json")
+    app.state.webhook_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="webhook")
 
     feature_store = OnlineFeatureStore(cfg.redis)
     await feature_store.connect()
@@ -98,6 +191,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        app.state.webhook_executor.shutdown(wait=False, cancel_futures=False)
         await feature_store.close()
         logger.info("FastAPI lifespan shutdown complete.")
 
@@ -423,7 +517,7 @@ async def health(request: Request) -> HealthResponse:
 
 
 async def _score_transaction(
-    request: Request, payload: TransactionRequest
+    request: Request, payload: TransactionRequest, tenant: TenantConfig
 ) -> PredictionResponse:
     predictor: FraudPredictor = request.app.state.predictor
     feature_store: OnlineFeatureStore = request.app.state.feature_store
@@ -437,9 +531,10 @@ async def _score_transaction(
         user_id=payload.user_id,
         timestamp=payload.timestamp,
         amount=payload.amount,
+        tenant_id=tenant.tenant_id,
     )
 
-    rule_result = RuleEngine.evaluate(payload)
+    rule_result = RuleEngine.evaluate(payload, hard_block_amount=tenant.hard_block_amount)
     if rule_result is not None:
         result = rule_result
     else:
@@ -447,6 +542,7 @@ async def _score_transaction(
             payload,
             velocity_context,
             shadow_disagreement_counter=SHADOW_DISAGREEMENTS_TOTAL,
+            custom_threshold=tenant.custom_threshold,
         )
         result.setdefault("decision_source", "ML_ONNX")
     latency_ms = (time.perf_counter() - start) * 1000.0
@@ -465,6 +561,9 @@ async def _score_transaction(
     )
 
     FRAUD_PREDICTIONS_TOTAL.labels(risk_level=response.risk_level).inc()
+    billing_meter: BillingMeter = request.app.state.billing_meter
+    billing_meter.record_prediction(tenant, response)
+    _schedule_critical_alert(request.app, tenant, response, payload.model_dump(mode="json"))
 
     request_payload = payload.model_dump(mode="json")
     response_payload = response.model_dump(mode="json")
@@ -531,21 +630,21 @@ async def _score_transaction(
 async def predict(
     request: Request,
     payload: TransactionRequest,
-    _: str = Depends(require_api_key),
+    tenant: Annotated[TenantConfig, Depends(require_tenant)],
 ) -> PredictionResponse:
-    return await _score_transaction(request, payload)
+    return await _score_transaction(request, payload, tenant)
 
 
 @app.post("/api/v1/predict/batch", response_model=BatchPredictionResponse)
 async def predict_batch(
     request: Request,
     payload: BatchPredictionRequest,
-    _: str = Depends(require_api_key),
+    tenant: Annotated[TenantConfig, Depends(require_tenant)],
 ) -> BatchPredictionResponse:
     started = time.perf_counter()
     predictions: list[PredictionResponse] = []
     for tx in payload.transactions:
-        predictions.append(await _score_transaction(request, tx))
+        predictions.append(await _score_transaction(request, tx, tenant))
     total_ms = (time.perf_counter() - started) * 1000.0
 
     summary = {"LOW": 0, "MEDIUM": 0, "HIGH": 0, "CRITICAL": 0, "total": len(predictions)}
@@ -562,7 +661,7 @@ async def predict_batch(
 @app.post("/api/v1/feedback", response_model=FeedbackResponse)
 async def submit_feedback(
     payload: FeedbackRequest,
-    _: str = Depends(require_api_key),
+    tenant: Annotated[TenantConfig, Depends(require_tenant)],
 ) -> FeedbackResponse:
     recorded_at = datetime.now(UTC)
     record = {
@@ -585,4 +684,92 @@ async def submit_feedback(
         actual_is_fraud=payload.actual_is_fraud,
         analyst_id=payload.analyst_id,
         recorded_at_utc=recorded_at,
+    )
+
+
+@app.get("/api/v1/billing/usage", response_model=BillingUsageResponse)
+async def billing_usage(
+    request: Request,
+    tenant: Annotated[TenantConfig, Depends(require_tenant)],
+) -> BillingUsageResponse:
+    billing_meter: BillingMeter = request.app.state.billing_meter
+    usage = billing_meter.get_usage(tenant)
+    return BillingUsageResponse(**usage)
+
+
+def _map_gateway_event(payload: GatewayWebhookRequest) -> TransactionRequest:
+    """Map normalized gateway checkout/payment event to internal transaction schema."""
+    provider = payload.provider.lower()
+    payment_method = (payload.payment_method or "").lower()
+    currency = (payload.currency or "USD").upper()
+    billing_country = (payload.billing_country or "US").upper()
+    ip_country = (payload.ip_country or "US").upper()
+
+    if provider in {"stripe", "shopify"}:
+        merchant_category = "electronics"
+    elif provider == "payhere":
+        merchant_category = "travel"
+    else:
+        merchant_category = "electronics"
+
+    pm = payment_method
+    if "crypto" in pm:
+        merchant_category = "crypto_exchange"
+        card_type = "virtual"
+    elif "bank" in pm or "ach" in pm or "debit" in pm:
+        card_type = "debit"
+    elif "virtual" in pm or "wallet" in pm:
+        card_type = "virtual"
+    else:
+        card_type = "credit"
+
+    ip_country_match = 1 if billing_country == ip_country else 0
+    distance_from_home_km = 5.0 if ip_country_match else 500.0
+    # Cold-start baseline: when only a coarse device score is known, use it directly.
+    device_trust_score = float(max(0.0, min(1.0, payload.device_score)))
+    if currency != "USD":
+        # Slightly reduce trust for cross-currency/cross-border normalization uncertainty.
+        device_trust_score = max(0.0, min(1.0, device_trust_score - 0.05))
+
+    return TransactionRequest(
+        transaction_id=f"GW_{provider.upper()}_{payload.event_id}",
+        user_id=f"{provider}:{payload.customer_id}",
+        timestamp=payload.timestamp or datetime.now(UTC),
+        amount=float(payload.amount),
+        merchant_category=merchant_category,
+        card_type=card_type,
+        device_trust_score=device_trust_score,
+        ip_country_match=ip_country_match,
+        distance_from_home_km=distance_from_home_km,
+    )
+
+
+def _gateway_decision(response: PredictionResponse) -> str:
+    if response.risk_level in {"HIGH", "CRITICAL"} or response.is_fraud:
+        return "DECLINE"
+    if response.risk_level == "MEDIUM":
+        return "REVIEW"
+    return "APPROVE"
+
+
+@app.post("/api/v1/webhooks/gateway", response_model=GatewayWebhookResponse)
+async def gateway_webhook(
+    request: Request,
+    payload: GatewayWebhookRequest,
+    tenant: Annotated[TenantConfig, Depends(require_tenant)],
+) -> GatewayWebhookResponse:
+    mapped = _map_gateway_event(payload)
+    prediction = await _score_transaction(request, mapped, tenant)
+    decision = _gateway_decision(prediction)
+    GATEWAY_WEBHOOK_EVENTS_TOTAL.labels(provider=payload.provider, decision=decision).inc()
+    return GatewayWebhookResponse(
+        provider=payload.provider,
+        event_id=payload.event_id,
+        customer_id=payload.customer_id,
+        decision=decision,
+        risk_level=prediction.risk_level,
+        fraud_probability=prediction.fraud_probability,
+        transaction_id=prediction.transaction_id,
+        mapped_transaction=mapped,
+        prediction=prediction,
     )

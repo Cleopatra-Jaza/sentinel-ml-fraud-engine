@@ -9,11 +9,13 @@ class RuleEngine:
     """Deterministic pre-ML business rules for fast, explainable decisions."""
 
     @staticmethod
-    def evaluate(request: TransactionRequest) -> dict[str, Any] | None:
+    def evaluate(
+        request: TransactionRequest, hard_block_amount: float = 15000.0
+    ) -> dict[str, Any] | None:
         """Return a rule decision dict, or None to continue to ML inference."""
         # Hard block: high-value transaction from mismatched country on low-trust device.
         if (
-            request.amount > 15000
+            request.amount > hard_block_amount
             and request.ip_country_match == 0
             and request.device_trust_score < 0.15
         ):
@@ -28,7 +30,8 @@ class RuleEngine:
                         feature="amount",
                         impact_score=1.0,
                         reason=(
-                            f"Hard rule: amount ${request.amount:,.2f} exceeds 15,000 with "
+                            f"Hard rule: amount ${request.amount:,.2f} exceeds "
+                            f"{hard_block_amount:,.2f} with "
                             "country mismatch and low device trust."
                         ),
                     ),
