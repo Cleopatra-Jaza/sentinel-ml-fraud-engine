@@ -1,8 +1,9 @@
-﻿# Sentinel ML Fraud Engine
+# Sentinel ML Fraud Engine
 
-
-[![Live Demo](https://shields.io?style=for-the-badge&logo=streamlit&logoColor=white)](https://streamlit.app)
-[![CI Pipeline](https://github.com/actions/workflows/ci.yml/badge.svg)](https://github.com/actions/workflows/ci.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://sentinel-ml-fraud-engine.streamlit.app)
+[![CI Pipeline](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-Inference-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 
 Production-style, end-to-end fraud detection MLOps platform for real-time transaction risk scoring. The system covers contract-validated ingestion, leak-free temporal feature engineering, Optuna-tuned model training with MLflow tracking and ONNX export, a low-latency FastAPI inference service with Redis-backed online velocity features and SHAP explanations, and Evidently-based drift monitoring.
 
@@ -11,6 +12,24 @@ Production-style, end-to-end fraud detection MLOps platform for real-time transa
 - **Improves analyst/actioning throughput** by returning top SHAP-based risk reasons alongside each decision (explainable "why flagged" context).
 - **Protects model quality in production** with temporal validation (no leakage), schema contracts, and automated data/prediction drift reporting.
 - **Supports deployment portability** via ONNX inference artifacts, Dockerized services, and CI checks (lint + tests + image build).
+
+## Live Interactive Demo
+
+**Live app:** https://sentinel-ml-fraud-engine.streamlit.app
+
+The hosted Streamlit dashboard is fully self-bootstrapping (if model artifacts are missing, it runs ingestion + training automatically) and uses the same scoring logic as the API stack.
+
+Try it:
+- Click **"Legitimate Grocery Transaction"** to score a low-risk baseline purchase.
+- Click **"High-Risk Crypto Velocity Attack"** to score a high-risk virtual-card crypto transaction.
+- Submit multiple transactions for the same `user_id` to observe **real-time velocity accumulation** (`tx_count_1h`, `tx_count_24h`, `seconds_since_last_tx`, `amount_to_user_avg_ratio`) update across requests (in-memory feature store fallback when Redis is not present).
+- Inspect the **Top 3 SHAP/tree feature risk attributions** and the reported **ONNX inference latency (ms)** for each scored transaction.
+
+Run locally:
+
+```powershell
+streamlit run src/dashboard/app.py
+```
 
 ## End-to-End Architecture
 
@@ -59,6 +78,7 @@ Artifacts are produced by `python -m src.training.train` and summarized in `arti
 .
 ├── .github/workflows/ci.yml          # Lint + tests + Docker build CI
 ├── artifacts/                        # Trained model artifacts (generated)
+│   └── .gitkeep
 ├── configs/
 │   └── config.yaml                   # Project/data/MLflow/Redis config
 ├── data/
@@ -73,6 +93,8 @@ Artifacts are produced by `python -m src.training.train` and summarized in `arti
 │   │   ├── main.py                   # FastAPI app (/health, /api/v1/predict)
 │   │   ├── predictor.py              # ONNX inference + SHAP explanations
 │   │   └── schemas.py                # Pydantic request/response contracts
+│   ├── dashboard/
+│   │   └── app.py                    # Streamlit demo (self-bootstrapping)
 │   ├── data/
 │   │   ├── ingest.py                 # Synthetic data generation + validation + parquet write
 │   │   └── schema.py                 # Pandera transaction contract
@@ -88,7 +110,9 @@ Artifacts are produced by `python -m src.training.train` and summarized in `arti
 │   ├── integration/test_api.py       # FastAPI integration tests
 │   └── unit/test_schema_and_features.py
 ├── docker-compose.yml                # Redis + MLflow + API stack
-└── pyproject.toml
+├── packages.txt                      # Streamlit Cloud system packages
+├── pyproject.toml
+└── requirements.txt                  # Streamlit Cloud Python install entrypoint
 ```
 
 ## Local Setup (Windows / PowerShell)
