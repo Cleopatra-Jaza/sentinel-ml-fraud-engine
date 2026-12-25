@@ -1,5 +1,9 @@
 ﻿# Sentinel ML Fraud Engine
 
+
+[![Live Demo](https://shields.io)](https://streamlit.app)
+[![CI Pipeline](https://github.com)](https://github.com)
+
 Production-style, end-to-end fraud detection MLOps platform for real-time transaction risk scoring. The system covers contract-validated ingestion, leak-free temporal feature engineering, Optuna-tuned model training with MLflow tracking and ONNX export, a low-latency FastAPI inference service with Redis-backed online velocity features and SHAP explanations, and Evidently-based drift monitoring.
 
 ## Business Impact
