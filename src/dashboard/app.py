@@ -22,8 +22,6 @@ if str(REPO_ROOT) not in sys.path:
 from src.api.feature_store import OnlineFeatureStore  # noqa: E402
 from src.api.predictor import FraudPredictor  # noqa: E402
 from src.api.schemas import TransactionRequest  # noqa: E402
-from src.data.ingest import run_ingestion  # noqa: E402
-from src.training.train import run_training  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
 
 ARTIFACTS_DIR = REPO_ROOT / "artifacts"
