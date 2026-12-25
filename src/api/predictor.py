@@ -8,7 +8,10 @@ import joblib
 import numpy as np
 import onnxruntime as ort
 import pandas as pd
-import shap
+try:
+    import shap
+except ImportError:  # pragma: no cover
+    shap = None
 from loguru import logger
 
 from src.api.schemas import RiskFactor, TransactionRequest
