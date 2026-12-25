@@ -1,15 +1,18 @@
 ﻿__pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
 venv/
 .env
+.coverage
+.coverage.*
+htmlcov/
 data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 mlruns/
 mlartifacts/*
-!artifacts/.gitkeep
 reports/*.html
 reports/*.json
 .pytest_cache/
@@ -17,7 +20,6 @@ reports/*.json
 
 artifacts/*
 !artifacts/.gitkeep
-
 !artifacts/*.onnx
 !artifacts/*.joblib
 !artifacts/*.json

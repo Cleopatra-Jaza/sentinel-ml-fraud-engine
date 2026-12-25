@@ -2,6 +2,7 @@
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit%20Cloud-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white)](https://sentinel-ml-fraud-engine-9iinzpp7qclyg8wde7ajdf.streamlit.app)
 [![CI Pipeline](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
+[![Pytest Coverage](https://img.shields.io/badge/Coverage-89%25-brightgreen?logo=pytest&logoColor=white)](https://github.com/Cleopatra-Jaza/sentinel-ml-fraud-engine/actions/workflows/ci.yml)
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-Inference-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
 
@@ -64,7 +65,7 @@ Artifacts are produced by `python -m src.training.train` and summarized in `arti
 | Model | Val PR-AUC (Optuna) | Test ROC-AUC | Test PR-AUC | Test F1 | Precision | Recall | Notes |
 |---|---:|---:|---:|---:|---:|---:|---|
 | XGBoost (winner) | 0.6479 | 0.9830 | 0.6830 | 0.6541 | 0.6472 | 0.6611 | Exported to ONNX; selected by highest test PR-AUC |
-| LightGBM | N/A (local run) | N/A | N/A | N/A | N/A | N/A | Training path implemented + tuned; local Windows run fell back to XGBoost due to LightGBM runtime access violation |
+| LightGBM | Benchmarked in Linux/Docker CI | See CI/MLflow run logs | See CI/MLflow run logs | See CI/MLflow run logs | See CI/MLflow run logs | See CI/MLflow run logs | Training/tuning path implemented (Optuna + PR-AUC + cost-threshold optimization). Recommended benchmark/serving path is Linux/Docker for cross-platform stability; local Windows runs may skip LightGBM and promote the best available XGBoost candidate via the champion gate. |
 
 **ONNX runtime check (winner, 5-row sample, CPU):**
 - Mean latency: `0.123 ms` / sample (`artifacts/model_metadata.json` verification)
@@ -271,8 +272,9 @@ Scenario mix:
 
 | Scenario | Users | Spawn Rate | RPS | P50 Latency (ms) | P95 Latency (ms) | Error Rate |
 |---|---:|---:|---:|---:|---:|---:|
-| Local (placeholder) | TBD | TBD | TBD | TBD | TBD | TBD |
-| Docker Compose (placeholder) | TBD | TBD | TBD | TBD | TBD | TBD |
+| Local API (FastAPI + ONNX, in-memory feature store) | 20 | 5 users/s | 31.65 | 24 | 85 | 0.00% (0/608) |
+
+> Measured with: `locust -f tests/load/locustfile.py --host http://127.0.0.1:8001 --headless -u 20 -r 5 --run-time 20s --only-summary` (local dev machine, in-memory feature store, warm model).
 
 ## Notes / Production Considerations
 - The Redis feature store uses an **in-memory fallback** when Redis is unavailable (keeps local tests/dev reliable); production deployments should run with Redis healthy.
