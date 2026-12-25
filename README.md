@@ -276,8 +276,37 @@ Scenario mix:
 
 > Measured with: `locust -f tests/load/locustfile.py --host http://127.0.0.1:8001 --headless -u 20 -r 5 --run-time 20s --only-summary` (local dev machine, in-memory feature store, warm model).
 
+## Enterprise Architecture Extensions
+
+### Hybrid Rule+ML Engine
+- `src/api/rules.py` applies deterministic pre-ML rules before model inference.
+- **Hard block (`RULE_HARD_BLOCK`)**: high amount + IP country mismatch + low device trust => immediate `CRITICAL` fraud decision.
+- **Fast pass (`RULE_FAST_PASS`)**: trusted low-value grocery transaction => immediate `LOW` legit decision.
+- All other traffic falls through to ONNX model scoring (`ML_ONNX`), preserving latency for obvious cases and ML coverage for ambiguous ones.
+
+### Circuit Breaker
+- `FraudPredictor.predict()` wraps champion ONNX inference with a timeout/bounded executor path.
+- On inference timeout/error, the API degrades to a deterministic heuristic fallback (`CIRCUIT_BREAKER_FALLBACK`) with rule-style reason codes instead of failing the request.
+- Responses remain schema-consistent (`fraud_probability`, `is_fraud`, `risk_level`, `top_risk_reasons`, `decision_source`).
+
+### Shadow Deployment
+- Champion decisions are served exclusively from the production (champion) model path.
+- Optional challenger runs asynchronously/non-blocking when `artifacts/challenger_model.onnx` exists, or when `ENABLE_SHADOW_MODE=true` (simulated challenger via `best_model.joblib` if no challenger ONNX is present).
+- Shadow comparisons log `champion_prob`, `challenger_prob`, `prob_diff`, `decision_agreement` to `data/processed/shadow_logs.jsonl`.
+- Prometheus exposes `shadow_disagreements_total` for champion/challenger decision drift monitoring.
+
+### PCI-DSS PII Tokenization
+- `src/api/security.py` provides `hash_pii()` (HMAC-SHA256) keyed by `SENTINEL_PII_SALT` (default: `dev-pii-salt` for local dev).
+- Inference logs store `user_token` (hashed) instead of raw `user_id` PII.
+- Each inference log includes `model_version`, `decision_source`, `threshold_used`, and a SHA-256 `audit_hash` over a canonical decision payload for tamper-evident auditability.
+
+### Analyst Feedback Loop
+- `POST /api/v1/feedback` (protected by `X-API-Key`) accepts analyst-verified labels: `transaction_id`, `actual_is_fraud`, `analyst_id`, optional `notes`.
+- Verified ground truth is appended to `data/processed/ground_truth_feedback.jsonl` for retraining/monitoring pipelines.
+- Prometheus counter `analyst_feedback_total{label="fraud|legit"}` tracks confirmed fraud vs legit outcomes.
+
 ## Notes / Production Considerations
 - The Redis feature store uses an **in-memory fallback** when Redis is unavailable (keeps local tests/dev reliable); production deployments should run with Redis healthy.
 - Training logs to MLflow when reachable and falls back to a local SQLite-backed MLflow store when unavailable.
 - Inference logs are appended to `data/processed/inference_logs.jsonl` to support production drift monitoring.
-- Set a strong `SENTINEL_API_KEY` in production (do not use the dev default).
+- Set a strong `SENTINEL_API_KEY` and `SENTINEL_PII_SALT` in production (do not use dev defaults).

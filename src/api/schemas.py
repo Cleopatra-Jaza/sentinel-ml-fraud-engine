@@ -42,6 +42,7 @@ class PredictionResponse(BaseModel):
     latency_ms: float
     top_risk_reasons: list[RiskFactor]
     velocity_context: dict[str, float]
+    decision_source: str = "ML_ONNX"
 
 
 class HealthResponse(BaseModel):
@@ -59,3 +60,18 @@ class BatchPredictionResponse(BaseModel):
     predictions: list[PredictionResponse]
     total_processing_time_ms: float
     summary: dict[str, int]
+
+
+class FeedbackRequest(BaseModel):
+    transaction_id: str
+    actual_is_fraud: bool
+    analyst_id: str
+    notes: str | None = None
+
+
+class FeedbackResponse(BaseModel):
+    status: str
+    transaction_id: str
+    actual_is_fraud: bool
+    analyst_id: str
+    recorded_at_utc: datetime

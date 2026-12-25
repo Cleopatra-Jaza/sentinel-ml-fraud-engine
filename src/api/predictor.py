@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +38,11 @@ class FraudPredictor:
         self.optimal_threshold: float = 0.5
         self.model_name: str = "unknown"
         self._onnx_input_name: str = "input"
+        self.shadow_session: ort.InferenceSession | None = None
+        self._shadow_input_name: str = "input"
+        self.shadow_mode = False
+        self.shadow_source: str | None = None
+        self._shadow_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shadow-model")
 
     def load(self) -> None:
         preprocessor_path = self.artifacts_dir / "preprocessor.joblib"
@@ -65,6 +75,8 @@ class FraudPredictor:
         self.onnx_session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
         self._onnx_input_name = self.onnx_session.get_inputs()[0].name
 
+        self._configure_shadow_mode(onnx_path)
+
         # TreeExplainer is initialized once for fast local SHAP explanations.
         self.explainer = self._build_explainer(self.best_model)
         logger.info(
@@ -79,6 +91,42 @@ class FraudPredictor:
                 f"SHAP TreeExplainer unavailable ({exc}); using native tree contribution fallback."
             )
             return None
+
+    def _configure_shadow_mode(self, champion_onnx_path: Path) -> None:
+        """Configure optional challenger/shadow model for side-by-side comparison."""
+        shadow_enabled = os.getenv("ENABLE_SHADOW_MODE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        challenger_onnx = self.artifacts_dir / "challenger_model.onnx"
+        if challenger_onnx.exists():
+            try:
+                self.shadow_session = ort.InferenceSession(
+                    str(challenger_onnx), providers=["CPUExecutionProvider"]
+                )
+                self._shadow_input_name = self.shadow_session.get_inputs()[0].name
+                self.shadow_mode = True
+                self.shadow_source = "challenger_onnx"
+                logger.info(f"Shadow deployment enabled using challenger ONNX: {challenger_onnx}")
+                return
+            except Exception as exc:
+                logger.warning(f"Failed to load challenger ONNX for shadow mode ({exc}).")
+
+        if shadow_enabled:
+            # No challenger ONNX: simulate shadow challenger using best_model.joblib.
+            # Keeps comparison non-blocking and never affects live champion response.
+            if self.best_model is None:
+                logger.warning("Shadow mode requested but best_model.joblib is unavailable.")
+                return
+            self.shadow_session = None
+            self.shadow_mode = True
+            self.shadow_source = "simulated_best_model_joblib"
+            logger.info(
+                "Shadow deployment enabled via ENABLE_SHADOW_MODE=true "
+                "(simulated challenger using best_model.joblib)."
+            )
 
     @property
     def is_loaded(self) -> bool:
@@ -142,6 +190,86 @@ class FraudPredictor:
         raw = outputs[0] if len(outputs) == 1 else outputs[1]
         prob = self._extract_positive_probability(raw)
         return float(np.clip(prob, 0.0, 1.0))
+
+    def _predict_probability_shadow(self, transformed: np.ndarray) -> float:
+        """Run shadow/challenger inference (ONNX challenger or simulated joblib model)."""
+        if self.shadow_session is not None:
+            x = np.asarray(transformed, dtype=np.float32)
+            outputs = self.shadow_session.run(None, {self._shadow_input_name: x})
+            raw = outputs[0] if len(outputs) == 1 else outputs[1]
+            prob = self._extract_positive_probability(raw)
+            return float(np.clip(prob, 0.0, 1.0))
+        if self.best_model is None:
+            raise RuntimeError("Shadow model is not available.")
+        x = np.asarray(transformed, dtype=np.float32)
+        prob = float(self.best_model.predict_proba(x)[:, 1][0])
+        return float(np.clip(prob, 0.0, 1.0))
+
+    def _append_shadow_log(self, record: dict[str, Any]) -> None:
+        path = Path("data/processed/shadow_logs.jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, default=str) + "\n")
+
+    def _shadow_compare_and_log(
+        self,
+        *,
+        transformed: np.ndarray,
+        champion_prob: float,
+        champion_is_fraud: bool,
+        request: TransactionRequest,
+        disagreement_counter: Any | None = None,
+    ) -> None:
+        try:
+            challenger_prob = self._predict_probability_shadow(transformed)
+            challenger_is_fraud = bool(challenger_prob >= self.optimal_threshold)
+            prob_diff = float(challenger_prob - champion_prob)
+            decision_agreement = bool(champion_is_fraud == challenger_is_fraud)
+            record = {
+                "logged_at_utc": datetime.now(UTC).isoformat(),
+                "transaction_id": request.transaction_id,
+                "user_id": request.user_id,
+                "champion_prob": float(champion_prob),
+                "challenger_prob": float(challenger_prob),
+                "prob_diff": prob_diff,
+                "decision_agreement": decision_agreement,
+                "champion_is_fraud": bool(champion_is_fraud),
+                "challenger_is_fraud": bool(challenger_is_fraud),
+                "shadow_source": self.shadow_source,
+            }
+            self._append_shadow_log(record)
+            if not decision_agreement and disagreement_counter is not None:
+                try:
+                    disagreement_counter.inc()
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.warning(f"Shadow comparison failed (non-blocking): {exc}")
+
+    def _schedule_shadow_comparison(
+        self,
+        *,
+        transformed: np.ndarray,
+        champion_prob: float,
+        champion_is_fraud: bool,
+        request: TransactionRequest,
+        disagreement_counter: Any | None = None,
+    ) -> None:
+        if not self.shadow_mode:
+            return
+        try:
+            # Copy transformed input to avoid accidental mutation across threads.
+            payload = np.array(transformed, copy=True)
+            self._shadow_executor.submit(
+                self._shadow_compare_and_log,
+                transformed=payload,
+                champion_prob=float(champion_prob),
+                champion_is_fraud=bool(champion_is_fraud),
+                request=request,
+                disagreement_counter=disagreement_counter,
+            )
+        except Exception as exc:
+            logger.warning(f"Failed to schedule shadow comparison: {exc}")
 
     @staticmethod
     def _extract_positive_probability(raw_output: Any) -> float:
@@ -298,8 +426,71 @@ class FraudPredictor:
             )
         return factors
 
-    def predict(
+    def _heuristic_fallback_probability(
         self, request: TransactionRequest, velocity_context: dict[str, float]
+    ) -> float:
+        """Lightweight deterministic fallback when ONNX inference is unavailable/slow."""
+        score = 0.05
+        amount = float(request.amount)
+        ratio = float(velocity_context.get("amount_to_user_avg_ratio", 1.0))
+        tx_1h = float(velocity_context.get("tx_count_1h", 0.0))
+        trust = float(request.device_trust_score)
+        ip_match = int(request.ip_country_match)
+
+        if amount >= 5000:
+            score += 0.25
+        elif amount >= 1000:
+            score += 0.10
+        if ratio >= 4:
+            score += 0.20
+        elif ratio >= 2:
+            score += 0.10
+        if tx_1h >= 5:
+            score += 0.20
+        elif tx_1h >= 2:
+            score += 0.10
+        if trust < 0.3:
+            score += 0.15
+        if ip_match == 0:
+            score += 0.15
+        if request.merchant_category in {"crypto_exchange", "luxury"}:
+            score += 0.10
+        if request.card_type == "virtual":
+            score += 0.05
+        return float(np.clip(score, 0.0, 0.99))
+
+    def _fallback_reasons(
+        self, request: TransactionRequest, velocity_context: dict[str, float]
+    ) -> list[RiskFactor]:
+        ratio = float(velocity_context.get("amount_to_user_avg_ratio", 1.0))
+        tx_1h = int(velocity_context.get("tx_count_1h", 0))
+        return [
+            RiskFactor(
+                feature="amount_to_user_avg_ratio",
+                impact_score=round(max(0.0, ratio - 1.0), 6),
+                reason=f"Circuit-breaker fallback: amount is {ratio:.2f}x user average.",
+            ),
+            RiskFactor(
+                feature="tx_count_1h",
+                impact_score=float(tx_1h),
+                reason=f"Circuit-breaker fallback: {tx_1h} prior transaction(s) in the last hour.",
+            ),
+            RiskFactor(
+                feature="device_trust_score",
+                impact_score=round(1.0 - float(request.device_trust_score), 6),
+                reason=(
+                    "Circuit-breaker fallback: using device trust / rule signals because ML "
+                    "inference was unavailable or exceeded timeout."
+                ),
+            ),
+        ]
+
+    def predict(
+        self,
+        request: TransactionRequest,
+        velocity_context: dict[str, float],
+        timeout_ms: float = 50.0,
+        shadow_disagreement_counter: Any | None = None,
     ) -> dict[str, Any]:
         if not self.is_loaded:
             raise RuntimeError("FraudPredictor is not loaded.")
@@ -307,9 +498,42 @@ class FraudPredictor:
         features_df = self._build_feature_frame(request, velocity_context)
         transformed = np.asarray(self.preprocessor.transform(features_df), dtype=np.float32)
 
-        fraud_probability = self._predict_probability_onnx(transformed)
+        decision_source = "ML_ONNX"
+        fraud_probability: float
+        started = time.perf_counter()
+        try:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(self._predict_probability_onnx, transformed)
+                fraud_probability = float(future.result(timeout=max(timeout_ms, 1.0) / 1000.0))
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            if elapsed_ms > timeout_ms:
+                raise TimeoutError(f"ONNX inference exceeded timeout ({elapsed_ms:.2f}ms)")
+        except (FuturesTimeoutError, Exception) as exc:
+            logger.warning(
+                f"ML inference fallback activated (circuit breaker): {type(exc).__name__}: {exc}"
+            )
+            fraud_probability = self._heuristic_fallback_probability(request, velocity_context)
+            top_risk_reasons = self._fallback_reasons(request, velocity_context)
+            return {
+                "fraud_probability": fraud_probability,
+                "is_fraud": bool(fraud_probability >= self.optimal_threshold),
+                "risk_level": self._risk_level(fraud_probability),
+                "threshold_used": float(self.optimal_threshold),
+                "top_risk_reasons": top_risk_reasons,
+                "decision_source": "CIRCUIT_BREAKER_FALLBACK",
+            }
+
         is_fraud = bool(fraud_probability >= self.optimal_threshold)
         top_risk_reasons = self._build_top_risk_factors(transformed, request, velocity_context)
+
+        # Shadow comparison is async/non-blocking and never alters champion response.
+        self._schedule_shadow_comparison(
+            transformed=transformed,
+            champion_prob=fraud_probability,
+            champion_is_fraud=is_fraud,
+            request=request,
+            disagreement_counter=shadow_disagreement_counter,
+        )
 
         return {
             "fraud_probability": fraud_probability,
@@ -317,4 +541,5 @@ class FraudPredictor:
             "risk_level": self._risk_level(fraud_probability),
             "threshold_used": float(self.optimal_threshold),
             "top_risk_reasons": top_risk_reasons,
+            "decision_source": decision_source,
         }

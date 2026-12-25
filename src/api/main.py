@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -18,13 +19,17 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from src.api.feature_store import OnlineFeatureStore
 from src.api.predictor import FraudPredictor
+from src.api.rules import RuleEngine
 from src.api.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
+    FeedbackRequest,
+    FeedbackResponse,
     HealthResponse,
     PredictionResponse,
     TransactionRequest,
 )
+from src.api.security import hash_pii
 from src.features.engineering import ALL_MODEL_FEATURES
 from src.utils.config import load_config
 
@@ -49,6 +54,15 @@ FRAUD_PREDICTIONS_TOTAL = Counter(
     "fraud_predictions_total",
     "Total fraud prediction decisions by risk level",
     ["risk_level"],
+)
+SHADOW_DISAGREEMENTS_TOTAL = Counter(
+    "shadow_disagreements_total",
+    "Total champion vs challenger decision disagreements in shadow mode",
+)
+ANALYST_FEEDBACK_TOTAL = Counter(
+    "analyst_feedback_total",
+    "Total analyst-verified ground-truth feedback labels",
+    ["label"],
 )
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
@@ -425,7 +439,16 @@ async def _score_transaction(
         amount=payload.amount,
     )
 
-    result = predictor.predict(payload, velocity_context)
+    rule_result = RuleEngine.evaluate(payload)
+    if rule_result is not None:
+        result = rule_result
+    else:
+        result = predictor.predict(
+            payload,
+            velocity_context,
+            shadow_disagreement_counter=SHADOW_DISAGREEMENTS_TOTAL,
+        )
+        result.setdefault("decision_source", "ML_ONNX")
     latency_ms = (time.perf_counter() - start) * 1000.0
 
     response = PredictionResponse(
@@ -438,14 +461,50 @@ async def _score_transaction(
         latency_ms=float(latency_ms),
         top_risk_reasons=result["top_risk_reasons"],
         velocity_context={k: float(v) for k, v in velocity_context.items()},
+        decision_source=str(result.get("decision_source", "ML_ONNX")),
     )
 
     FRAUD_PREDICTIONS_TOTAL.labels(risk_level=response.risk_level).inc()
 
+    request_payload = payload.model_dump(mode="json")
+    response_payload = response.model_dump(mode="json")
+    user_token = hash_pii(payload.user_id)
+    request_payload.pop("user_id", None)
+    response_payload.pop("user_id", None)
+    request_payload["user_token"] = user_token
+    response_payload["user_token"] = user_token
+
+    model_version = str(
+        predictor.metadata.get("model_version")
+        or predictor.metadata.get("version")
+        or predictor.model_name
+        or "unknown"
+    )
+    audit_payload = {
+        "transaction_id": response.transaction_id,
+        "user_token": user_token,
+        "model_version": model_version,
+        "decision_source": response.decision_source,
+        "threshold_used": response.threshold_used,
+        "fraud_probability": response.fraud_probability,
+        "is_fraud": response.is_fraud,
+        "risk_level": response.risk_level,
+        "latency_ms": response.latency_ms,
+        "velocity_context": response_payload.get("velocity_context", {}),
+    }
+    audit_hash = hashlib.sha256(
+        json.dumps(audit_payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+
     log_record = {
         "logged_at_utc": datetime.now(UTC).isoformat(),
-        "request": payload.model_dump(mode="json"),
-        "response": response.model_dump(mode="json"),
+        "user_token": user_token,
+        "model_version": model_version,
+        "decision_source": response.decision_source,
+        "threshold_used": response.threshold_used,
+        "audit_hash": audit_hash,
+        "request": request_payload,
+        "response": response_payload,
         "model_name": predictor.model_name,
         "feature_contract": ALL_MODEL_FEATURES,
     }
@@ -496,4 +555,33 @@ async def predict_batch(
         predictions=predictions,
         total_processing_time_ms=total_ms,
         summary=summary,
+    )
+
+
+@app.post("/api/v1/feedback", response_model=FeedbackResponse)
+async def submit_feedback(
+    payload: FeedbackRequest,
+    _: str = Depends(require_api_key),
+) -> FeedbackResponse:
+    recorded_at = datetime.now(UTC)
+    record = {
+        "recorded_at_utc": recorded_at.isoformat(),
+        "transaction_id": payload.transaction_id,
+        "actual_is_fraud": bool(payload.actual_is_fraud),
+        "analyst_id": payload.analyst_id,
+        "notes": payload.notes,
+    }
+    try:
+        _append_jsonl(Path("data/processed/ground_truth_feedback.jsonl"), record)
+    except Exception as exc:
+        logger.error(f"Failed to persist analyst feedback: {exc}")
+        raise HTTPException(status_code=500, detail="Failed to persist feedback") from exc
+
+    ANALYST_FEEDBACK_TOTAL.labels(label="fraud" if payload.actual_is_fraud else "legit").inc()
+    return FeedbackResponse(
+        status="recorded",
+        transaction_id=payload.transaction_id,
+        actual_is_fraud=payload.actual_is_fraud,
+        analyst_id=payload.analyst_id,
+        recorded_at_utc=recorded_at,
     )
