@@ -21,12 +21,17 @@ from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from src.api.billing import TENANT_API_REQUESTS_TOTAL, BillingMeter
+from src.api.database import init_db, persist_analyst_feedback, persist_inference_audit_log
 from src.api.feature_store import OnlineFeatureStore
 from src.api.predictor import FraudPredictor
 from src.api.rules import RuleEngine
 from src.api.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
+    BillingCheckoutRequest,
+    BillingCheckoutResponse,
+    BillingPaymentWebhookRequest,
+    BillingPaymentWebhookResponse,
     BillingUsageResponse,
     FeedbackRequest,
     FeedbackResponse,
@@ -85,6 +90,69 @@ api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 def _webhook_secret() -> str:
     return os.getenv("SENTINEL_WEBHOOK_SECRET", "dev-webhook-secret")
+
+
+PLAN_PRICES_USD: dict[str, float] = {"pro": 499.0, "enterprise": 1999.0}
+
+
+def _checkout_secret(provider: str) -> str:
+    if provider == "stripe":
+        return os.getenv("STRIPE_WEBHOOK_SECRET", "dev-stripe-webhook-secret")
+    return os.getenv("PAYHERE_MERCHANT_SECRET", "dev-payhere-secret")
+
+
+def _billing_signature(
+    *,
+    provider: str,
+    session_id: str,
+    tenant_id: str,
+    target_plan: str,
+    amount_usd: float,
+    currency: str,
+    status: str = "pending",
+) -> str:
+    # Signature covers stable session identity fields (status is carried separately).
+    secret = _checkout_secret(provider)
+    canonical = "|".join(
+        [
+            provider,
+            session_id,
+            tenant_id,
+            target_plan,
+            f"{amount_usd:.2f}",
+            currency.upper(),
+        ]
+    )
+    return hmac.new(secret.encode("utf-8"), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _payhere_hashes(
+    *, order_id: str, amount_usd: float, currency: str
+) -> tuple[str, str, str]:
+    merchant_id = os.getenv("PAYHERE_MERCHANT_ID", "1211149")
+    merchant_secret = _checkout_secret("payhere")
+    amount_fmt = f"{amount_usd:.2f}"
+    secret_hash = hashlib.md5(merchant_secret.encode("utf-8")).hexdigest().upper()  # noqa: S324
+    md5_hash = hashlib.md5(  # noqa: S324
+        f"{merchant_id}{order_id}{amount_fmt}{currency.upper()}{secret_hash}".encode()
+    ).hexdigest().upper()
+    sha256_hash = hashlib.sha256(
+        f"{merchant_id}|{order_id}|{amount_fmt}|{currency.upper()}|{merchant_secret}".encode()
+    ).hexdigest()
+    return merchant_id, md5_hash, sha256_hash
+
+
+def _stripe_metadata(
+    *, tenant_id: str, target_plan: str, session_id: str, amount_usd: float, currency: str
+) -> dict[str, str]:
+    return {
+        "tenant_id": tenant_id,
+        "target_plan": target_plan,
+        "session_id": session_id,
+        "amount_usd": f"{amount_usd:.2f}",
+        "currency": currency.upper(),
+        "product": "sentinel_saas_plan",
+    }
 
 
 def _dispatch_critical_alert(
@@ -170,7 +238,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.settings = cfg
     app.state.tenant_registry = TenantRegistry("configs/tenants.json")
     app.state.rate_limiter = TenantRateLimiter()
-    app.state.billing_meter = BillingMeter("data/processed/tenant_usage.json")
+    engine, session_factory = init_db()
+    app.state.db_engine = engine
+    app.state.db_session_factory = session_factory
+    app.state.billing_meter = BillingMeter(
+        "data/processed/tenant_usage.json", session_factory=session_factory
+    )
     app.state.webhook_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="webhook")
 
     feature_store = OnlineFeatureStore(cfg.redis)
@@ -613,6 +686,23 @@ async def _score_transaction(
     except Exception as exc:
         logger.warning(f"Failed to append inference log: {exc}")
 
+    try:
+        persist_inference_audit_log(
+            request.app.state.db_session_factory,
+            transaction_id=response.transaction_id,
+            tenant_id=tenant.tenant_id,
+            user_token=user_token,
+            fraud_probability=response.fraud_probability,
+            is_fraud=response.is_fraud,
+            risk_level=response.risk_level,
+            decision_source=response.decision_source,
+            threshold_used=response.threshold_used,
+            audit_hash=audit_hash,
+            created_at=datetime.now(UTC),
+        )
+    except Exception as exc:
+        logger.warning(f"Failed to persist inference audit log to DB: {exc}")
+
     logger.info(
         "prediction txn_id={} user_id={} prob={:.6f} fraud={} risk={} latency_ms={:.3f}",
         response.transaction_id,
@@ -660,6 +750,7 @@ async def predict_batch(
 
 @app.post("/api/v1/feedback", response_model=FeedbackResponse)
 async def submit_feedback(
+    request: Request,
     payload: FeedbackRequest,
     tenant: Annotated[TenantConfig, Depends(require_tenant)],
 ) -> FeedbackResponse:
@@ -667,6 +758,7 @@ async def submit_feedback(
     record = {
         "recorded_at_utc": recorded_at.isoformat(),
         "transaction_id": payload.transaction_id,
+        "tenant_id": tenant.tenant_id,
         "actual_is_fraud": bool(payload.actual_is_fraud),
         "analyst_id": payload.analyst_id,
         "notes": payload.notes,
@@ -675,6 +767,20 @@ async def submit_feedback(
         _append_jsonl(Path("data/processed/ground_truth_feedback.jsonl"), record)
     except Exception as exc:
         logger.error(f"Failed to persist analyst feedback: {exc}")
+        raise HTTPException(status_code=500, detail="Failed to persist feedback") from exc
+
+    try:
+        persist_analyst_feedback(
+            request.app.state.db_session_factory,
+            transaction_id=payload.transaction_id,
+            tenant_id=tenant.tenant_id,
+            actual_is_fraud=payload.actual_is_fraud,
+            analyst_id=payload.analyst_id,
+            notes=payload.notes,
+            created_at=recorded_at,
+        )
+    except Exception as exc:
+        logger.error(f"Failed to persist analyst feedback to DB: {exc}")
         raise HTTPException(status_code=500, detail="Failed to persist feedback") from exc
 
     ANALYST_FEEDBACK_TOTAL.labels(label="fraud" if payload.actual_is_fraud else "legit").inc()
@@ -695,6 +801,126 @@ async def billing_usage(
     billing_meter: BillingMeter = request.app.state.billing_meter
     usage = billing_meter.get_usage(tenant)
     return BillingUsageResponse(**usage)
+
+
+@app.post("/api/v1/billing/checkout", response_model=BillingCheckoutResponse)
+async def billing_checkout(
+    request: Request,
+    payload: BillingCheckoutRequest,
+    tenant: Annotated[TenantConfig, Depends(require_tenant)],
+) -> BillingCheckoutResponse:
+    target_plan = payload.target_plan.lower()
+    if target_plan not in PLAN_PRICES_USD:
+        raise HTTPException(status_code=400, detail="Unsupported plan")
+    amount_usd = float(PLAN_PRICES_USD[target_plan])
+    currency = "USD"
+    session_id = f"chk_{payload.provider}_{tenant.tenant_id}_{int(time.time() * 1000)}"
+    signature = _billing_signature(
+        provider=payload.provider,
+        session_id=session_id,
+        tenant_id=tenant.tenant_id,
+        target_plan=target_plan,
+        amount_usd=amount_usd,
+        currency=currency,
+        status="pending",
+    )
+
+    payhere_md5_hash = None
+    payhere_sha256_hash = None
+    stripe_session_metadata = None
+    if payload.provider == "stripe":
+        base = os.getenv("STRIPE_CHECKOUT_BASE_URL", "https://checkout.stripe.com/pay")
+        checkout_url = f"{base.rstrip('/')}/{session_id}"
+        stripe_session_metadata = _stripe_metadata(
+            tenant_id=tenant.tenant_id,
+            target_plan=target_plan,
+            session_id=session_id,
+            amount_usd=amount_usd,
+            currency=currency,
+        )
+        stripe_session_metadata["signature"] = signature
+    else:
+        base = os.getenv("PAYHERE_CHECKOUT_BASE_URL", "https://sandbox.payhere.lk/pay")
+        checkout_url = f"{base.rstrip('/')}?order_id={session_id}"
+        _merchant_id, payhere_md5_hash, payhere_sha256_hash = _payhere_hashes(
+            order_id=session_id, amount_usd=amount_usd, currency=currency
+        )
+
+    return BillingCheckoutResponse(
+        provider=payload.provider,
+        target_plan=target_plan,  # type: ignore[arg-type]
+        tenant_id=tenant.tenant_id,
+        checkout_url=checkout_url,
+        session_id=session_id,
+        amount_usd=amount_usd,
+        currency=currency,
+        status="pending",
+        signature=signature,
+        payhere_md5_hash=payhere_md5_hash,
+        payhere_sha256_hash=payhere_sha256_hash,
+        stripe_session_metadata=stripe_session_metadata,
+    )
+
+
+@app.post("/api/v1/billing/payment-webhook", response_model=BillingPaymentWebhookResponse)
+async def billing_payment_webhook(
+    request: Request,
+    payload: BillingPaymentWebhookRequest,
+) -> BillingPaymentWebhookResponse:
+    expected = _billing_signature(
+        provider=payload.provider,
+        session_id=payload.session_id,
+        tenant_id=payload.tenant_id,
+        target_plan=payload.target_plan,
+        amount_usd=payload.amount_usd,
+        currency=payload.currency,
+        status=payload.status,
+    )
+
+    provided_sig = payload.signature or payload.stripe_signature or payload.payhere_md5sig
+    valid = False
+    if payload.provider == "stripe":
+        candidate = payload.signature or payload.stripe_signature
+        valid = bool(candidate) and hmac.compare_digest(candidate, expected)
+    else:
+        # Accept either direct HMAC signature or PayHere MD5 hash for the order.
+        _merchant_id, md5_hash, _sha256_hash = _payhere_hashes(
+            order_id=payload.session_id, amount_usd=payload.amount_usd, currency=payload.currency
+        )
+        if payload.signature:
+            valid = hmac.compare_digest(payload.signature, expected)
+        elif payload.payhere_md5sig:
+            valid = hmac.compare_digest(payload.payhere_md5sig.upper(), md5_hash.upper())
+        valid = valid and bool(provided_sig)
+
+    if not valid:
+        raise HTTPException(status_code=401, detail="Invalid payment webhook signature")
+
+    if payload.status.lower() not in {"paid", "success"}:
+        return BillingPaymentWebhookResponse(
+            ok=True,
+            provider=payload.provider,
+            tenant_id=payload.tenant_id,
+            target_plan=payload.target_plan,
+            plan_updated=False,
+            rate_limit_per_min=None,
+            message=f"Payment status '{payload.status}' ignored (no plan change).",
+        )
+
+    registry: TenantRegistry = request.app.state.tenant_registry
+    updated = registry.upgrade_plan(payload.tenant_id, payload.target_plan)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    return BillingPaymentWebhookResponse(
+        ok=True,
+        provider=payload.provider,
+        tenant_id=updated.tenant_id,
+        target_plan=updated.plan,
+        plan_updated=True,
+        rate_limit_per_min=updated.rate_limit_per_min,
+        message=f"Tenant upgraded to {updated.plan} ({updated.rate_limit_per_min}/min).",
+    )
 
 
 def _map_gateway_event(payload: GatewayWebhookRequest) -> TransactionRequest:

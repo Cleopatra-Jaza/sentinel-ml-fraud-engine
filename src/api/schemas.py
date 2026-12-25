@@ -113,3 +113,46 @@ class GatewayWebhookResponse(BaseModel):
     transaction_id: str
     mapped_transaction: TransactionRequest
     prediction: PredictionResponse
+
+
+class BillingCheckoutRequest(BaseModel):
+    provider: Literal["stripe", "payhere"]
+    target_plan: Literal["pro", "enterprise"]
+
+
+class BillingCheckoutResponse(BaseModel):
+    provider: Literal["stripe", "payhere"]
+    target_plan: Literal["pro", "enterprise"]
+    tenant_id: str
+    checkout_url: str
+    session_id: str
+    amount_usd: float
+    currency: str = "USD"
+    status: str = "pending"
+    signature: str
+    payhere_md5_hash: str | None = None
+    payhere_sha256_hash: str | None = None
+    stripe_session_metadata: dict[str, str] | None = None
+
+
+class BillingPaymentWebhookRequest(BaseModel):
+    provider: Literal["stripe", "payhere"]
+    session_id: str
+    tenant_id: str
+    target_plan: Literal["pro", "enterprise"]
+    amount_usd: float
+    currency: str = "USD"
+    status: Literal["paid", "success", "failed", "canceled", "pending"] = "paid"
+    signature: str | None = None
+    payhere_md5sig: str | None = None
+    stripe_signature: str | None = None
+
+
+class BillingPaymentWebhookResponse(BaseModel):
+    ok: bool
+    provider: str
+    tenant_id: str
+    target_plan: str
+    plan_updated: bool
+    rate_limit_per_min: int | None = None
+    message: str

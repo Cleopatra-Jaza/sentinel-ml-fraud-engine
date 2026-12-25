@@ -77,27 +77,39 @@ Artifacts are produced by `python -m src.training.train` and summarized in `arti
 
 ```text
 .
-├── .github/workflows/ci.yml          # Lint + tests + Docker build CI
+├── .github/workflows/
+│   ├── ci.yml                        # Lint + tests + Docker build CI
+│   └── retrain.yml                   # Scheduled/manual retrain workflow
 ├── artifacts/                        # Trained model artifacts (generated)
 │   └── .gitkeep
 ├── configs/
-│   └── config.yaml                   # Project/data/MLflow/Redis config
+│   ├── config.yaml                   # Project/data/MLflow/Redis config
+│   ├── prometheus.yml                # Prometheus scrape config (API /metrics)
+│   └── tenants.json                  # Tenant plan/rate-limit config (optional override)
 ├── data/
 │   ├── raw/                          # Raw validated transactions (parquet)
-│   └── processed/                    # Inference logs / processed outputs
+│   └── processed/                    # Inference logs / usage / feedback / drift inputs
 ├── docker/
 │   └── Dockerfile                    # Multi-stage API image
+├── docs/
+│   └── screenshots/                  # Product screenshots (add images here)
+│       └── .gitkeep
 ├── reports/                          # Drift HTML/JSON reports
 ├── src/
 │   ├── api/
+│   │   ├── billing.py                # Usage metering, quotas, overage estimation
+│   │   ├── database.py               # SQLAlchemy models/repository (SQLite/Postgres)
 │   │   ├── feature_store.py          # Redis + in-memory fallback online velocity features
-│   │   ├── main.py                   # FastAPI app (/health, /api/v1/predict)
-│   │   ├── predictor.py              # ONNX inference + SHAP explanations
-│   │   └── schemas.py                # Pydantic request/response contracts
+│   │   ├── main.py                   # FastAPI app (predict, feedback, billing, webhooks)
+│   │   ├── predictor.py              # ONNX inference + SHAP explanations + shadow mode
+│   │   ├── rules.py                  # Hybrid deterministic rule engine (hard-block/fast-pass)
+│   │   ├── schemas.py                # Pydantic request/response contracts
+│   │   ├── security.py               # PII HMAC tokenization helpers
+│   │   └── tenants.py                # Multi-tenant registry, rate limiting, plan upgrades
 │   ├── dashboard/
-│   │   └── app.py                    # Streamlit demo (self-bootstrapping)
+│   │   └── app.py                    # Streamlit 4-tab merchant SaaS portal (self-bootstrapping)
 │   ├── data/
-│   │   ├── ingest.py                 # Synthetic data generation + validation + parquet write
+│   │   ├── ingest.py                 # Synthetic + creditcard CSV adapter + validation + parquet
 │   │   └── schema.py                 # Pandera transaction contract
 │   ├── features/
 │   │   └── engineering.py            # Leak-free temporal/behavioral feature pipeline
@@ -108,9 +120,21 @@ Artifacts are produced by `python -m src.training.train` and summarized in `arti
 │   └── utils/
 │       └── config.py                 # Typed config loader
 ├── tests/
-│   ├── integration/test_api.py       # FastAPI integration tests
-│   └── unit/test_schema_and_features.py
-├── docker-compose.yml                # Redis + MLflow + API stack
+│   ├── integration/
+│   │   ├── test_api.py               # FastAPI integration tests
+│   │   ├── test_billing_checkout.py  # Checkout + payment webhook tests
+│   │   ├── test_feedback.py          # Analyst feedback endpoint tests
+│   │   └── test_saas_features.py     # Multi-tenant/rate-limit/billing/gateway/webhook tests
+│   ├── load/
+│   │   └── locustfile.py             # Locust load-test scenario
+│   └── unit/
+│       ├── test_api_components.py
+│       ├── test_creditcard_adapter.py
+│       ├── test_database.py
+│       ├── test_predictor_resilience.py
+│       ├── test_rules_and_security.py
+│       └── test_schema_and_features.py
+├── docker-compose.yml                # Redis + MLflow + API + Prometheus + Grafana stack
 ├── packages.txt                      # Streamlit Cloud system packages
 ├── pyproject.toml
 └── requirements.txt                  # Streamlit Cloud Python install entrypoint
@@ -275,6 +299,32 @@ Scenario mix:
 | Local API (FastAPI + ONNX, in-memory feature store) | 20 | 5 users/s | 31.65 | 24 | 85 | 0.00% (0/608) |
 
 > Measured with: `locust -f tests/load/locustfile.py --host http://127.0.0.1:8001 --headless -u 20 -r 5 --run-time 20s --only-summary` (local dev machine, in-memory feature store, warm model).
+
+## Platform Visuals & Merchant Portal
+
+Add screenshots/artifacts to `docs/screenshots/` for demos and stakeholder review (the folder includes `.gitkeep`).
+
+### 4-Tab Merchant SaaS Portal (`src/dashboard/app.py`)
+- **Tab 1: Real-Time Risk Scorer** — tenant-aware scoring with `decision_source`, tenant threshold, velocity context, and SHAP explanations.
+- **Tab 2: Analyst Review Queue (HITL)** — reviews flagged transactions from `data/processed/inference_logs.jsonl` and records Confirm Fraud / Mark Legitimate feedback.
+- **Tab 3: Usage & Billing Portal** — plan/rate-limit/quota visibility, monthly scored requests, fraud-prevented value, estimated invoice, and Stripe/PayHere upgrade checkout flow.
+- **Tab 4: Gateway & Webhook Simulator** — simulates Stripe/Shopify/PayHere checkout payloads and shows `APPROVE / REVIEW / DECLINE` decisions.
+
+Suggested screenshots:
+- `docs/screenshots/portal-tab1-risk-scorer.png`
+- `docs/screenshots/portal-tab2-hitl-queue.png`
+- `docs/screenshots/portal-tab3-billing-upgrade.png`
+- `docs/screenshots/portal-tab4-gateway-simulator.png`
+
+### Grafana Observability Dashboard
+- Prometheus scrapes API metrics (`/metrics`) including request/latency metrics and fraud/risk counters.
+- Recommended panels: prediction throughput, p95 latency, risk-level distribution (`fraud_predictions_total`), tenant traffic, and shadow disagreement rate.
+- Suggested screenshot: `docs/screenshots/grafana-observability-dashboard.png`
+
+### Evidently Drift Report
+- `python -m src.monitoring.drift` generates `reports/drift_report.html` and `reports/drift_summary.json`.
+- Use the HTML report for feature/prediction drift investigation and the JSON summary for automation/alerting.
+- Suggested screenshot: `docs/screenshots/evidently-drift-report.png`
 
 ## Commercial SaaS & Multi-Tenant Capabilities
 

@@ -9,6 +9,7 @@ from typing import Any
 from loguru import logger
 from prometheus_client import Counter
 
+from src.api.database import get_tenant_usage_record, upsert_tenant_usage
 from src.api.schemas import PredictionResponse
 from src.api.tenants import TenantConfig
 
@@ -20,6 +21,7 @@ TENANT_API_REQUESTS_TOTAL = Counter(
 
 PLAN_CONFIG: dict[str, dict[str, float | int]] = {
     "starter": {"included_quota": 10000, "overage_per_request_usd": 0.002},
+    "pro": {"included_quota": 250000, "overage_per_request_usd": 0.001},
     "growth": {"included_quota": 100000, "overage_per_request_usd": 0.001},
     "enterprise": {"included_quota": 1000000, "overage_per_request_usd": 0.0005},
 }
@@ -27,11 +29,16 @@ DEFAULT_PLAN = {"included_quota": 10000, "overage_per_request_usd": 0.002}
 
 
 class BillingMeter:
-    """Tracks monthly API usage per tenant and persists to JSON."""
+    """Tracks monthly API usage per tenant and persists to JSON + SQL DB."""
 
-    def __init__(self, path: str | Path = "data/processed/tenant_usage.json") -> None:
+    def __init__(
+        self,
+        path: str | Path = "data/processed/tenant_usage.json",
+        session_factory: Any | None = None,
+    ) -> None:
         self.path = Path(path)
         self._lock = threading.Lock()
+        self.session_factory = session_factory
 
     @staticmethod
     def _billing_period(now: datetime | None = None) -> str:
@@ -111,6 +118,19 @@ class BillingMeter:
             usage = self._recompute_bill(usage)
             period_bucket[tenant.tenant_id] = usage
             self._save(data)
+            if self.session_factory is not None:
+                try:
+                    upsert_tenant_usage(
+                        self.session_factory,
+                        tenant_id=tenant.tenant_id,
+                        billing_period=period,
+                        total_requests=int(usage.get("total_requests", 0)),
+                        rule_fast_passes=int(usage.get("rule_fast_passes", 0)),
+                        ml_inferences=int(usage.get("ml_inferences", 0)),
+                        fraud_blocked_count=int(usage.get("fraud_blocked_count", 0)),
+                    )
+                except Exception as exc:
+                    logger.warning(f"Failed to persist tenant usage to DB: {exc}")
             return dict(usage)
 
     def get_usage(self, tenant: TenantConfig, now: datetime | None = None) -> dict[str, Any]:
@@ -126,4 +146,23 @@ class BillingMeter:
             usage["tenant_id"] = tenant.tenant_id
             usage["plan"] = tenant.plan
             usage["billing_period"] = period
+            plan_cfg = PLAN_CONFIG.get(tenant.plan, DEFAULT_PLAN)
+            usage["included_quota"] = int(plan_cfg["included_quota"])
+
+            # Prefer DB counters when available (source of truth for metering).
+            if self.session_factory is not None:
+                try:
+                    db_usage = get_tenant_usage_record(
+                        self.session_factory, tenant.tenant_id, period
+                    )
+                    if db_usage is not None:
+                        usage["total_requests"] = int(db_usage.get("total_requests", 0))
+                        usage["rule_fast_passes"] = int(db_usage.get("rule_fast_passes", 0))
+                        usage["ml_inferences"] = int(db_usage.get("ml_inferences", 0))
+                        usage["fraud_blocked_count"] = int(
+                            db_usage.get("fraud_blocked_count", 0)
+                        )
+                except Exception as exc:
+                    logger.warning(f"Failed to read tenant usage from DB: {exc}")
+            usage = self._recompute_bill(usage)
             return usage

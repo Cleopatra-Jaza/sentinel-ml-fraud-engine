@@ -415,7 +415,9 @@ def _tab_hitl() -> None:
                 st.success(f"Recorded LEGIT label for {row.get('transaction_id')}")
 
 
-def _tab_billing(tenant: Any, billing: BillingMeter) -> None:
+def _tab_billing(
+    tenant: Any, billing: BillingMeter, registry: TenantRegistry, api_key: str
+) -> None:
     st.subheader("Usage & Billing Portal")
     usage = billing.get_usage(tenant)
     fraud_prevented_value = int(usage.get("fraud_blocked_count", 0)) * 500
@@ -430,7 +432,78 @@ def _tab_billing(tenant: Any, billing: BillingMeter) -> None:
     c7.metric("Estimated Invoice (USD)", f"${float(usage.get('estimated_bill_usd', 0.0)):,.4f}")
     st.markdown("#### Current Billing Period Usage")
     st.json(usage)
-    st.caption("Usage is metered per tenant and persisted to `data/processed/tenant_usage.json`.")
+    st.caption(
+        "Usage is metered per tenant and persisted to `data/processed/tenant_usage.json`."
+    )
+
+    st.markdown("#### Upgrade Plan (Stripe / PayHere)")
+    up1, up2, up3 = st.columns([1, 1, 1])
+    with up1:
+        provider = st.selectbox("Payment Provider", ["stripe", "payhere"], key="upgrade_provider")
+    with up2:
+        target_plan = st.selectbox("Target Plan", ["pro", "enterprise"], key="upgrade_target_plan")
+    with up3:
+        st.write("")
+        st.write("")
+        create_clicked = st.button("Upgrade Plan (Stripe / PayHere)", type="primary")
+
+    if create_clicked:
+        try:
+            from fastapi.testclient import TestClient
+
+            from src.api.main import app
+
+            with TestClient(app) as client:
+                resp = client.post(
+                    "/api/v1/billing/checkout",
+                    headers={"X-API-Key": api_key},
+                    json={"provider": provider, "target_plan": target_plan},
+                )
+            if resp.status_code != 200:
+                st.error(f"Checkout failed: {resp.status_code} {resp.text}")
+            else:
+                st.session_state["last_checkout"] = resp.json()
+                st.success("Checkout session created.")
+        except Exception as exc:
+            st.error(f"Checkout error: {exc}")
+
+    checkout = st.session_state.get("last_checkout")
+    if checkout:
+        st.markdown("##### Checkout / Payment Link")
+        st.write(checkout.get("checkout_url", ""))
+        st.json(checkout)
+
+        if st.button("Simulate Payment Confirmation (Webhook)"):
+            try:
+                from fastapi.testclient import TestClient
+
+                from src.api.main import app
+
+                webhook_payload = {
+                    "provider": checkout["provider"],
+                    "session_id": checkout["session_id"],
+                    "tenant_id": checkout["tenant_id"],
+                    "target_plan": checkout["target_plan"],
+                    "amount_usd": checkout["amount_usd"],
+                    "currency": checkout.get("currency", "USD"),
+                    "status": "paid",
+                    "signature": checkout.get("signature"),
+                }
+                with TestClient(app) as client:
+                    wr = client.post("/api/v1/billing/payment-webhook", json=webhook_payload)
+                if wr.status_code == 200:
+                    st.session_state["last_payment_confirmation"] = wr.json()
+                    registry.reload()
+                    st.success("Payment confirmed and tenant plan upgraded.")
+                else:
+                    st.error(f"Webhook confirmation failed: {wr.status_code} {wr.text}")
+            except Exception as exc:
+                st.error(f"Webhook simulation error: {exc}")
+
+    confirmation = st.session_state.get("last_payment_confirmation")
+    if confirmation:
+        st.markdown("##### Payment Confirmation")
+        st.json(confirmation)
 
 
 def _tab_gateway(predictor: FraudPredictor, feature_store: OnlineFeatureStore, tenant: Any) -> None:
@@ -538,7 +611,7 @@ def main() -> None:
     with tab2:
         _tab_hitl()
     with tab3:
-        _tab_billing(tenant, billing)
+        _tab_billing(tenant, billing, registry, api_key)
     with tab4:
         _tab_gateway(predictor, feature_store, tenant)
 

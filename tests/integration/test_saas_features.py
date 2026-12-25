@@ -6,6 +6,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("REDIS_HOST", "127.0.0.1")
@@ -13,10 +14,43 @@ os.environ.setdefault("REDIS_PORT", "6399")
 os.environ.setdefault("SENTINEL_API_KEY", "dev-secret-key")
 
 from src.api.main import app  # noqa: E402
-from src.api.tenants import TenantConfig  # noqa: E402
+from src.api.tenants import TenantConfig, TenantRegistry  # noqa: E402
 
 DEFAULT_HEADERS = {"X-API-Key": "dev-secret-key"}
 STARTER_HEADERS = {"X-API-Key": "demo-starter-key"}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_tenant_registry(monkeypatch, tmp_path) -> None:
+    """Prevent plan-upgrade/config-file side effects from leaking across tests."""
+    cfg = tmp_path / "tenants.json"
+    cfg.write_text(
+        json.dumps(
+            {
+                "dev-secret-key": {
+                    "tenant_id": "tenant_default",
+                    "plan": "enterprise",
+                    "rate_limit_per_min": 1000,
+                    "custom_threshold": None,
+                    "hard_block_amount": 15000.0,
+                    "webhook_url": None,
+                },
+                "demo-starter-key": {
+                    "tenant_id": "tenant_starter",
+                    "plan": "starter",
+                    "rate_limit_per_min": 60,
+                    "custom_threshold": 0.65,
+                    "hard_block_amount": 5000.0,
+                    "webhook_url": None,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "src.api.main.TenantRegistry",
+        lambda config_path="configs/tenants.json": TenantRegistry(cfg),
+    )
 
 
 def _tx_payload(*, txn_id: str, user_id: str, amount: float, ts: datetime) -> dict:
