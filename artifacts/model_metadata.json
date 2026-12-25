@@ -1,0 +1,53 @@
+{
+  "feature_names": [
+    "amount",
+    "log_amount",
+    "device_trust_score",
+    "ip_country_match",
+    "distance_from_home_km",
+    "hour_sin",
+    "hour_cos",
+    "is_late_night",
+    "is_weekend",
+    "tx_count_1h",
+    "tx_count_24h",
+    "seconds_since_last_tx",
+    "amount_to_user_avg_ratio",
+    "merchant_category",
+    "card_type"
+  ],
+  "numeric_features": [
+    "amount",
+    "log_amount",
+    "device_trust_score",
+    "ip_country_match",
+    "distance_from_home_km",
+    "hour_sin",
+    "hour_cos",
+    "is_late_night",
+    "is_weekend",
+    "tx_count_1h",
+    "tx_count_24h",
+    "seconds_since_last_tx",
+    "amount_to_user_avg_ratio"
+  ],
+  "categorical_features": [
+    "merchant_category",
+    "card_type"
+  ],
+  "optimal_threshold": 0.9389764666557312,
+  "winner_model": "xgboost",
+  "winner_test_metrics": {
+    "roc_auc": 0.9830295075905912,
+    "pr_auc": 0.6829681409648347,
+    "f1": 0.6540673788003287,
+    "precision": 0.6471544715447154,
+    "recall": 0.6611295681063123,
+    "optimal_threshold": 0.9389764666557312
+  },
+  "onnx_verification": {
+    "onnx_latency_ms": 0.12328500160947443,
+    "onnx_max_abs_diff": 6.28642737865448e-08,
+    "onnx_parity_ok": true
+  }
+}

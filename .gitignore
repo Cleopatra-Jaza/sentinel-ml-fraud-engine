@@ -17,3 +17,7 @@ reports/*.json
 
 artifacts/*
 !artifacts/.gitkeep
+
+!artifacts/*.onnx
+!artifacts/*.joblib
+!artifacts/*.json
