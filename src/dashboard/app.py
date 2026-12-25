@@ -1,8 +1,9 @@
+from __future__ import annotations
+
 import os
 
 os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "2")
 os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
-from __future__ import annotations
 
 import asyncio
 import sys
