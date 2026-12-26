@@ -76,7 +76,7 @@ def test_idempotency_guard_lru_eviction():
 
 def test_timestamp_in_future_rejected():
     future = datetime.now(UTC) + timedelta(minutes=6)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         _tx(timestamp=future)
 
 
