@@ -18,6 +18,7 @@ class TenantConfig:
     custom_threshold: float | None = None
     hard_block_amount: float = 15000.0
     webhook_url: str | None = None
+    custom_rules: tuple[dict[str, Any], ...] = ()
 
 
 DEFAULT_TENANTS: dict[str, dict[str, Any]] = {
@@ -83,6 +84,12 @@ class TenantRegistry:
 
     @staticmethod
     def _to_config(cfg: dict[str, Any]) -> TenantConfig:
+        raw_rules = cfg.get("custom_rules")
+        rules: list[dict[str, Any]] = []
+        if isinstance(raw_rules, list):
+            for item in raw_rules:
+                if isinstance(item, dict):
+                    rules.append(dict(item))
         return TenantConfig(
             tenant_id=str(cfg.get("tenant_id", "tenant_unknown")),
             plan=str(cfg.get("plan", "starter")),
@@ -92,6 +99,7 @@ class TenantRegistry:
             ),
             hard_block_amount=float(cfg.get("hard_block_amount", 15000.0)),
             webhook_url=(str(cfg["webhook_url"]) if cfg.get("webhook_url") is not None else None),
+            custom_rules=tuple(rules),
         )
 
     def resolve(self, api_key: str | None) -> TenantConfig | None:

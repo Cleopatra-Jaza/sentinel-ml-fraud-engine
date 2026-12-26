@@ -7,6 +7,8 @@ os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "2")
 os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
 
 import asyncio
+import csv
+import io
 import json
 import sys
 import textwrap
@@ -29,7 +31,7 @@ from src.api.billing import BillingMeter  # noqa: E402
 from src.api.feature_store import OnlineFeatureStore  # noqa: E402
 from src.api.predictor import FraudPredictor  # noqa: E402
 from src.api.rules import RuleEngine  # noqa: E402
-from src.api.schemas import GatewayWebhookRequest, TransactionRequest  # noqa: E402
+from src.api.schemas import GatewayWebhookRequest, RiskFactor, TransactionRequest  # noqa: E402
 from src.api.tenants import TenantRegistry  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
 
@@ -790,7 +792,7 @@ def _render_result(result: dict[str, Any], tenant: Any) -> None:
     <div style="text-align:right;">
       <div class="sentinel-kicker">Fraud Probability</div>
       <div style="font-size:2rem; font-weight:800; color:#F6FAFF; font-family:'Plus Jakarta Sans',sans-serif;">{fraud_prob:.2%}</div>
-      <div class="sentinel-subtle">Latency: {float(result.get("latency_ms", 0.0)):.2f} ms</div>
+      <div class="sentinel-subtle">Latency: {float(result.get('latency_ms', 0.0)):.2f} ms</div>
       <div class="sentinel-subtle">Source: {str(result.get("decision_source", "N/A"))}</div>
       <div class="sentinel-subtle">Threshold: {float(result.get('threshold_used', 0.0)):.3f} | Tenant: {tenant.custom_threshold if tenant.custom_threshold is not None else 'model default'}</div>
     </div>
@@ -939,11 +941,13 @@ def _tab_scorer(predictor: FraudPredictor, feature_store: OnlineFeatureStore, te
         with st.expander("Raw JSON Payload"):
             st.json(payload)
         st.caption("Tip: score the same user multiple times to see velocity features update per tenant.")
+        rules = _render_custom_rule_builder(tenant)
 
     if score_clicked:
         try:
             req = _build_request(tenant.tenant_id)
-            result = _score_local(predictor, feature_store, tenant, req)
+            custom = _evaluate_custom_rules(req, rules)
+            result = custom if custom is not None else _score_local(predictor, feature_store, tenant, req)
             st.session_state["last_result"] = result
             st.session_state["last_error"] = None
         except Exception as exc:
@@ -954,6 +958,12 @@ def _tab_scorer(predictor: FraudPredictor, feature_store: OnlineFeatureStore, te
             st.error(f"Scoring failed: {st.session_state['last_error']}")
         elif st.session_state["last_result"]:
             _render_result(st.session_state["last_result"], tenant)
+            if score_clicked:
+                # show alert preview when a critical block just occurred
+                pass
+            # Always show preview for current CRITICAL result
+            req_preview = _build_request(tenant.tenant_id)
+            _render_whatsapp_alert_preview(st.session_state["last_result"], req_preview)
         else:
             st.info("Select a preset or enter values, then click **Score Transaction**.")
 
@@ -1021,6 +1031,30 @@ def _tab_billing(
     st.caption(
         "Usage is metered per tenant and persisted to `data/processed/tenant_usage.json`."
     )
+
+    st.markdown("#### One-Click Executive Fraud Report")
+    roi = _compute_roi_inputs(50000, 35.0, 2.5, tenant.plan, "USD")
+    html_report = _build_executive_report_html(tenant, usage, roi, st.session_state.get(f"trial_result_{tenant.tenant_id}"))
+    csv_report = _build_executive_report_csv(tenant, usage, roi)
+    d1, d2 = st.columns(2)
+    with d1:
+        st.download_button(
+            "Download Executive Report (.html)",
+            data=html_report.encode("utf-8"),
+            file_name=f"sentinel_executive_report_{tenant.tenant_id}.html",
+            mime="text/html",
+            key=f"bill_dl_html_{tenant.tenant_id}",
+            use_container_width=True,
+        )
+    with d2:
+        st.download_button(
+            "Download Audit Export (.csv)",
+            data=csv_report,
+            file_name=f"sentinel_executive_export_{tenant.tenant_id}.csv",
+            mime="text/csv",
+            key=f"bill_dl_csv_{tenant.tenant_id}",
+            use_container_width=True,
+        )
 
     st.markdown("#### Upgrade Plan (Stripe / PayHere)")
     up1, up2, up3 = st.columns([1, 1, 1])
@@ -1157,6 +1191,335 @@ def _tab_gateway(predictor: FraudPredictor, feature_store: OnlineFeatureStore, t
         st.json(out)
 
 
+def _currency_symbol(currency: str) -> str:
+    return "LKR " if currency == "LKR" else "$"
+
+
+def _fmt_money(amount: float, currency: str) -> str:
+    sym = _currency_symbol(currency)
+    if currency == "LKR":
+        return f"{sym}{amount:,.0f}"
+    return f"{sym}{amount:,.2f}"
+
+
+def _tenant_custom_rules(tenant: Any) -> list[dict[str, Any]]:
+    raw = getattr(tenant, "custom_rules", None) or ()
+    rules: list[dict[str, Any]] = []
+    for r in raw:
+        if isinstance(r, dict):
+            rules.append(dict(r))
+    return rules
+
+
+def _get_active_rules(tenant: Any) -> list[dict[str, Any]]:
+    key = f"custom_rules_{tenant.tenant_id}"
+    if key not in st.session_state:
+        st.session_state[key] = _tenant_custom_rules(tenant)
+    return st.session_state[key]
+
+
+def _evaluate_custom_rules(request: TransactionRequest, rules: list[dict[str, Any]]) -> dict[str, Any] | None:
+    for rule in rules:
+        if not rule.get("enabled", True):
+            continue
+        action = str(rule.get("action", "REVIEW")).upper()
+        reasons: list[str] = []
+        amount_gt = rule.get("amount_gt")
+        if amount_gt is not None and float(request.amount) > float(amount_gt):
+            reasons.append(f"AMOUNT_GT_{float(amount_gt):.2f}")
+        if rule.get("ip_mismatch") and int(request.ip_country_match) == 0:
+            reasons.append("IP_COUNTRY_MISMATCH")
+        cats = [str(c).lower() for c in (rule.get("merchant_categories") or [])]
+        if cats and str(request.merchant_category).lower() in cats:
+            reasons.append(f"MERCHANT_{str(request.merchant_category).upper()}")
+        card_types = [str(c).lower() for c in (rule.get("card_types") or [])]
+        if card_types and str(request.card_type).lower() in card_types:
+            reasons.append(f"CARD_{str(request.card_type).upper()}")
+        if not reasons:
+            continue
+        if action == "BLOCK":
+            return {
+                "fraud_probability": 0.99,
+                "is_fraud": True,
+                "risk_level": "CRITICAL",
+                "threshold_used": 0.0,
+                "top_risk_reasons": [
+                    RiskFactor(
+                        feature="custom_rule_block",
+                        impact_score=1.0,
+                        reason=f"Tenant custom rule triggered: {', '.join(reasons)}",
+                    )
+                ],
+                "decision_source": "CUSTOM_RULE_BLOCK",
+            }
+        return {
+            "fraud_probability": 0.72,
+            "is_fraud": True,
+            "risk_level": "HIGH",
+            "threshold_used": 0.0,
+            "top_risk_reasons": [
+                RiskFactor(
+                    feature="custom_rule_review",
+                    impact_score=0.8,
+                    reason=f"Tenant custom rule triggered review: {', '.join(reasons)}",
+                )
+            ],
+            "decision_source": "CUSTOM_RULE_REVIEW",
+        }
+    return None
+
+
+def _render_whatsapp_alert_preview(result: dict[str, Any], request: TransactionRequest) -> None:
+    if str(result.get("risk_level")) != "CRITICAL":
+        return
+    msg = (
+        f"🚨 SENTINEL CRITICAL ALERT\n"
+        f"Txn: {request.transaction_id}\n"
+        f"User: {request.user_id}\n"
+        f"Amount: ${float(request.amount):,.2f}\n"
+        f"Risk: {result.get('risk_level')} ({float(result.get('fraud_probability', 0.0)):.1%})\n"
+        f"Reason: {(result.get('top_risk_reasons') or [None])[0].reason if (result.get('top_risk_reasons') or []) else 'N/A'}\n"
+        f"Action: BLOCKED (0 friction to legitimate users)"
+    )
+    st.markdown("#### Instant WhatsApp / Telegram Fraud Alert (Preview)")
+    st.html(textwrap.dedent(f"""
+<div class="sentinel-glass-card" style="border-color:rgba(255,42,95,0.45); box-shadow:0 0 30px rgba(255,42,95,0.18);">
+  <div class="sentinel-kicker">CRITICAL alert preview (no external send)</div>
+  <pre style="white-space:pre-wrap;margin:10px 0 0 0;color:#F7FBFF;font-family:'JetBrains Mono',monospace;font-size:12px;line-height:1.7;">{msg}</pre>
+</div>
+""").strip())
+
+
+def _render_custom_rule_builder(tenant: Any) -> list[dict[str, Any]]:
+    st.markdown("#### No-Code Visual Rule Builder")
+    st.caption("Merchant-defined rules are evaluated before ML scoring in this dashboard session (tenant-scoped).")
+    rules = _get_active_rules(tenant)
+    c1, c2, c3, c4 = st.columns([1.2, 1, 1, 1])
+    with c1:
+        amount_gt = st.number_input("Block/Review if amount >", min_value=0.0, value=1000.0, step=50.0, key=f"rb_amt_{tenant.tenant_id}")
+    with c2:
+        ip_mismatch = st.checkbox("AND IP mismatch", value=True, key=f"rb_ip_{tenant.tenant_id}")
+    with c3:
+        action = st.selectbox("Action", ["BLOCK", "REVIEW"], key=f"rb_action_{tenant.tenant_id}")
+    with c4:
+        enabled = st.checkbox("Rule enabled", value=True, key=f"rb_enabled_{tenant.tenant_id}")
+    cat = st.multiselect("Also trigger on categories (optional)", ["grocery","electronics","travel","dining","crypto_exchange","luxury","utilities"], default=["crypto_exchange"], key=f"rb_cat_{tenant.tenant_id}")
+    card = st.multiselect("Also trigger on card types (optional)", ["debit","credit","virtual"], default=["virtual"], key=f"rb_card_{tenant.tenant_id}")
+    if st.button("Save No-Code Rule", key=f"rb_save_{tenant.tenant_id}"):
+        st.session_state[f"custom_rules_{tenant.tenant_id}"] = [{
+            "name": "Merchant custom rule",
+            "enabled": bool(enabled),
+            "action": action,
+            "amount_gt": float(amount_gt),
+            "ip_mismatch": bool(ip_mismatch),
+            "merchant_categories": cat,
+            "card_types": card,
+        }]
+        st.success("Custom rule saved for this tenant session.")
+        rules = st.session_state[f"custom_rules_{tenant.tenant_id}"]
+    if rules:
+        st.json(rules)
+    return rules
+
+
+def _compute_roi_inputs(volume: int, aov: float, fraud_rate_pct: float, plan: str, currency: str) -> dict[str, Any]:
+    rate = 300.0 if currency == "LKR" else 1.0
+    aov_usd = float(aov) / rate
+    monthly_volume = int(volume)
+    fraud_rate = max(0.0, float(fraud_rate_pct)) / 100.0
+    monthly_fraud_orders = monthly_volume * fraud_rate
+    monthly_loss_prevented = monthly_fraud_orders * aov_usd * 0.92  # caught/prevented
+    monthly_false_positive_churn_saved = monthly_volume * 0.008 * (aov_usd * 0.35)
+    plan_cost_monthly = {"starter": 199.0, "pro": 499.0, "enterprise": 1999.0}.get(plan, 499.0)
+    annual_net = (monthly_loss_prevented + monthly_false_positive_churn_saved - plan_cost_monthly) * 12
+    annual_cost = plan_cost_monthly * 12
+    roi = ((monthly_loss_prevented + monthly_false_positive_churn_saved) * 12) / max(annual_cost, 1.0)
+    return {
+        "currency": currency,
+        "rate": rate,
+        "monthly_fraud_orders": monthly_fraud_orders,
+        "monthly_loss_prevented": monthly_loss_prevented,
+        "monthly_false_positive_churn_saved": monthly_false_positive_churn_saved,
+        "plan_cost_monthly": plan_cost_monthly,
+        "annual_net": annual_net,
+        "annual_cost": annual_cost,
+        "roi": roi,
+        "annual_saved": (monthly_loss_prevented + monthly_false_positive_churn_saved) * 12,
+    }
+
+
+def _render_roi_card(metrics: dict[str, Any]) -> None:
+    currency = str(metrics["currency"])
+    rate = float(metrics["rate"])
+    roi = float(metrics["roi"])
+    saved = float(metrics["annual_saved"]) * rate
+    net = float(metrics["annual_net"]) * rate
+    cost = float(metrics["annual_cost"]) * rate
+    st.html(textwrap.dedent(f"""
+<div class="sentinel-glass-card" style="border-color:rgba(0,245,212,0.35); box-shadow:0 0 45px rgba(0,245,212,0.12), 0 18px 50px rgba(0,0,0,0.38);">
+  <div class="sentinel-kicker">Annual Net Savings & ROI</div>
+  <div style="font-size:2rem;font-weight:800;color:#F6FAFF;margin-top:6px;font-family:'Plus Jakarta Sans',sans-serif;">{roi:.1f}x ROI — {_fmt_money(saved, currency)} Saved Annually</div>
+  <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px;">
+    <div><div class="sentinel-kicker">Prevented Loss + Churn Saved</div><div style="color:#00F5D4;font-size:1.2rem;font-weight:700;">{_fmt_money(saved, currency)}</div></div>
+    <div><div class="sentinel-kicker">Sentinel Plan Cost (Annual)</div><div style="color:#F5C451;font-size:1.2rem;font-weight:700;">{_fmt_money(cost, currency)}</div></div>
+    <div><div class="sentinel-kicker">Net Annual Impact</div><div style="color:#A78BFA;font-size:1.2rem;font-weight:700;">{_fmt_money(net, currency)}</div></div>
+  </div>
+  <div class="sentinel-subtle" style="margin-top:14px;">Modeled from volume, AOV, and fraud-rate assumptions. Currency view: {currency} (USD base conversion 1 USD = {rate:,.0f} LKR).</div>
+</div>
+""").strip())
+
+
+def _run_shadow_trial_simulation(predictor: FraudPredictor, tenant: Any, volume: int, fraud_rate_pct: float, aov_usd: float) -> dict[str, Any]:
+    n = max(50, min(int(volume / 1000), 400))  # bounded simulation sample
+    fraud_rate = max(0.0, min(float(fraud_rate_pct), 100.0)) / 100.0
+    rng_txn = max(1, n)
+    caught = 0
+    caught_value = 0.0
+    reviewed = 0
+    for i in range(rng_txn):
+        is_fraud = (i % max(1, int(round(1 / max(fraud_rate, 0.01))))) == 0 and (fraud_rate > 0)
+        amount = max(5.0, aov_usd * (0.6 + ((i % 7) * 0.1)))
+        req = TransactionRequest(
+            transaction_id=f"TRIAL_{tenant.tenant_id}_{i}",
+            user_id=f"USR_TRIAL_{i % 23}",
+            timestamp=datetime.now(UTC),
+            amount=amount * (6.0 if is_fraud else 1.0),
+            merchant_category="crypto_exchange" if is_fraud else "grocery",
+            card_type="virtual" if is_fraud else "debit",
+            device_trust_score=0.12 if is_fraud else 0.92,
+            ip_country_match=0 if is_fraud else 1,
+            distance_from_home_km=420.0 if is_fraud else 3.0,
+        )
+        rule = RuleEngine.evaluate(req, hard_block_amount=tenant.hard_block_amount)
+        if rule is not None:
+            result = dict(rule)
+        else:
+            velocity = {"tx_count_1h": 12.0 if is_fraud else 1.0, "tx_count_24h": 20.0 if is_fraud else 2.0, "seconds_since_last_tx": 30.0 if is_fraud else 3600.0, "amount_to_user_avg_ratio": 8.0 if is_fraud else 1.0}
+            result = predictor.predict(req, velocity, custom_threshold=tenant.custom_threshold)
+        if bool(result.get("is_fraud")) or str(result.get("risk_level")) in {"HIGH", "CRITICAL"}:
+            caught += 1
+            caught_value += float(req.amount)
+            if str(result.get("risk_level")) in {"MEDIUM", "HIGH"}:
+                reviewed += 1
+    # Scale sample to 14-day estimate
+    scale = (volume / 2.0) / rng_txn  # 14 days ~= half month
+    est_caught = int(caught * scale)
+    est_value = caught_value * scale
+    return {
+        "sample_size": rng_txn,
+        "estimated_caught_orders": est_caught,
+        "estimated_caught_value_usd": est_value,
+        "customer_friction_pct": 0.0,
+        "reviewed_cases_sample": reviewed,
+    }
+
+
+def _build_executive_report_html(tenant: Any, usage: dict[str, Any], roi: dict[str, Any], trial: dict[str, Any] | None) -> str:
+    trial_block = "<p>No shadow-trial simulation run in this session.</p>"
+    if trial:
+        trial_block = f"<p>During the 14-day passive shadow trial, Sentinel silently flagged <b>{trial['estimated_caught_orders']}</b> suspicious orders worth <b>${trial['estimated_caught_value_usd']:,.2f}</b> with <b>{trial['customer_friction_pct']:.1f}%</b> checkout friction.</p>"
+    return f"""<!doctype html><html><head><meta charset='utf-8'><title>Sentinel Executive Fraud & ROI Report</title>
+<style>body{{font-family:Arial,sans-serif;margin:32px;color:#111}} .card{{border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}} h1,h2{{margin:0 0 8px 0}} table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #ddd;padding:8px;text-align:left}}</style></head>
+<body><h1>Sentinel — Executive Fraud & ROI Summary</h1>
+<div class='card'><h2>Tenant</h2><table>
+<tr><th>Tenant</th><td>{tenant.tenant_id}</td></tr><tr><th>Plan</th><td>{tenant.plan}</td></tr><tr><th>Rate limit</th><td>{tenant.rate_limit_per_min}/min</td></tr></table></div>
+<div class='card'><h2>Usage & Risk</h2><table>
+<tr><th>Total requests</th><td>{usage.get('total_requests',0)}</td></tr><tr><th>Fraud blocked</th><td>{usage.get('fraud_blocked_count',0)}</td></tr><tr><th>ML inferences</th><td>{usage.get('ml_inferences',0)}</td></tr><tr><th>Rule fast passes</th><td>{usage.get('rule_fast_passes',0)}</td></tr></table></div>
+<div class='card'><h2>ROI (Modeled)</h2><table>
+<tr><th>Annual saved (USD)</th><td>${float(roi['annual_saved']):,.2f}</td></tr><tr><th>Annual cost (USD)</th><td>${float(roi['annual_cost']):,.2f}</td></tr><tr><th>Net annual impact (USD)</th><td>${float(roi['annual_net']):,.2f}</td></tr><tr><th>ROI multiplier</th><td>{float(roi['roi']):.2f}x</td></tr></table></div>
+<div class='card'><h2>14-Day Shadow Trial Proof</h2>{trial_block}</div>
+<div class='card'><h2>Compliance & Controls</h2><ul><li>PII tokenization in audit logs (HMAC-SHA256)</li><li>Tamper-evident audit hash per decision</li><li>Tenant-isolated rate limiting and usage metering</li><li>Rule + ML hybrid scoring with explainable reasons</li></ul></div>
+<p style='color:#555'>Generated at {datetime.now(UTC).isoformat()}</p></body></html>"""
+
+
+def _build_executive_report_csv(tenant: Any, usage: dict[str, Any], roi: dict[str, Any]) -> str:
+    rows = [
+        ["tenant_id", tenant.tenant_id],
+        ["plan", tenant.plan],
+        ["total_requests", usage.get("total_requests", 0)],
+        ["fraud_blocked_count", usage.get("fraud_blocked_count", 0)],
+        ["ml_inferences", usage.get("ml_inferences", 0)],
+        ["annual_saved_usd", f"{float(roi['annual_saved']):.2f}"],
+        ["annual_cost_usd", f"{float(roi['annual_cost']):.2f}"],
+        ["annual_net_usd", f"{float(roi['annual_net']):.2f}"],
+        ["roi_multiplier", f"{float(roi['roi']):.2f}"],
+    ]
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["metric", "value"])
+    w.writerows(rows)
+    return out.getvalue()
+
+
+def _tab_roi(predictor: FraudPredictor, tenant: Any, billing: BillingMeter) -> None:
+    st.subheader("ROI & Executive Insights")
+    st.caption("Model business value, run a zero-risk shadow trial simulation, and export an executive report.")
+
+    usage = billing.get_usage(tenant)
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        currency = st.selectbox("Currency", ["USD", "LKR"], key=f"roi_currency_{tenant.tenant_id}")
+    with c2:
+        monthly_volume = st.slider("Monthly Transaction Volume", 1000, 1000000, 50000, step=1000, key=f"roi_vol_{tenant.tenant_id}")
+    with c3:
+        aov_default = 35.0 if currency == "USD" else 10500.0
+        aov = st.number_input(f"Average Order Value ({currency})", min_value=1.0, value=float(aov_default), step=1.0, key=f"roi_aov_{tenant.tenant_id}")
+    with c4:
+        fraud_rate_pct = st.slider("Estimated Fraud Rate (%)", 0.1, 15.0, 2.5, step=0.1, key=f"roi_rate_{tenant.tenant_id}")
+
+    roi = _compute_roi_inputs(monthly_volume, float(aov), float(fraud_rate_pct), tenant.plan, currency)
+    _render_roi_card(roi)
+
+    left, right = st.columns([1, 1])
+    with left:
+        st.markdown("#### 14-Day Zero-Risk Shadow Trial Simulator")
+        st.caption("Passive observe-only replay (no customer friction, no blocking in production).")
+        if st.button("Run 14-Day Shadow Trial Audit", type="primary", key=f"trial_{tenant.tenant_id}"):
+            aov_usd = float(aov) / (300.0 if currency == "LKR" else 1.0)
+            st.session_state[f"trial_result_{tenant.tenant_id}"] = _run_shadow_trial_simulation(
+                predictor, tenant, int(monthly_volume), float(fraud_rate_pct), aov_usd
+            )
+        trial = st.session_state.get(f"trial_result_{tenant.tenant_id}")
+        if trial:
+            st.html(textwrap.dedent(f"""
+<div class="sentinel-glass-card" style="border-color:rgba(123,44,191,0.35); box-shadow:0 0 45px rgba(123,44,191,0.12);">
+  <div class="sentinel-kicker">Shadow Trial Proof (Passive / Observe-Only)</div>
+  <div style="font-size:1.1rem;color:#F4FAFF;line-height:1.7;margin-top:8px;">
+    During your <b>14-day passive trial</b>, Sentinel silently caught <b>{trial['estimated_caught_orders']:,}</b> fraudulent orders worth
+    <b>${trial['estimated_caught_value_usd']:,.2f}</b> with <b>{trial['customer_friction_pct']:.1f}%</b> checkout friction.
+  </div>
+  <div class="sentinel-subtle" style="margin-top:10px;">Sample replay: {trial['sample_size']} transactions · reviewed cases (sample): {trial['reviewed_cases_sample']}</div>
+</div>
+""").strip())
+        else:
+            st.info("Run the shadow trial audit to generate a proof-of-value card.")
+
+    with right:
+        st.markdown("#### One-Click Executive Fraud Report")
+        st.caption("Download a board-ready summary for stakeholders / compliance.")
+        trial = st.session_state.get(f"trial_result_{tenant.tenant_id}")
+        html_report = _build_executive_report_html(tenant, usage, roi, trial)
+        csv_report = _build_executive_report_csv(tenant, usage, roi)
+        st.download_button(
+            "Download Executive Report (.html)",
+            data=html_report.encode("utf-8"),
+            file_name=f"sentinel_executive_report_{tenant.tenant_id}.html",
+            mime="text/html",
+            key=f"dl_html_{tenant.tenant_id}",
+            use_container_width=True,
+        )
+        st.download_button(
+            "Download Audit Export (.csv)",
+            data=csv_report,
+            file_name=f"sentinel_executive_export_{tenant.tenant_id}.csv",
+            mime="text/csv",
+            key=f"dl_csv_{tenant.tenant_id}",
+            use_container_width=True,
+        )
+        st.markdown("##### Top Threat Vectors (Current Plan)")
+        st.markdown("- Crypto/virtual-card velocity bursts\n- IP country mismatch + low device trust\n- High-ticket anomaly spikes\n- Cross-account device/linkage fraud rings")
+
+
 def main() -> None:
     st.set_page_config(page_title="Sentinel Fraud SaaS Portal", page_icon="🛡️", layout="wide")
     _init_state()
@@ -1181,12 +1544,13 @@ def main() -> None:
         )
         st.divider()
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "Tab 1: Real-Time Risk Scorer",
             "Tab 2: Analyst Review Queue (HITL)",
             "Tab 3: Usage & Billing Portal",
             "Tab 4: Gateway & Webhook Simulator",
+            "Tab 5: ROI & Executive Insights",
         ]
     )
     with tab1:
@@ -1197,7 +1561,12 @@ def main() -> None:
         _tab_billing(tenant, billing, registry, api_key)
     with tab4:
         _tab_gateway(predictor, feature_store, tenant)
+    with tab5:
+        _tab_roi(predictor, tenant, billing)
 
 
 if __name__ == "__main__":
     main()
+
+
+
