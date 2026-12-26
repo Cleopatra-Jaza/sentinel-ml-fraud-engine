@@ -131,9 +131,7 @@ def _risk_color(risk_level: str) -> str:
 
 
 def _inject_luxury_css() -> None:
-    st.markdown(
-        """
-        <link rel="preconnect" href="https://fonts.googleapis.com">
+    st.html("""        <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
         <style>
@@ -166,7 +164,6 @@ def _inject_luxury_css() -> None:
         }
         p,label,.stCaption,[data-testid="stMarkdownContainer"] p, .stMarkdown { color: var(--muted); }
         code, pre, .mono { font-family: 'JetBrains Mono', monospace !important; }
-
         /* KPI / metric cards - glass + animated hover tilt */
         div[data-testid="stMetric"] {
             background: linear-gradient(180deg, rgba(18,28,48,0.78), rgba(10,16,30,0.72));
@@ -199,7 +196,6 @@ def _inject_luxury_css() -> None:
             color:#F7FBFF !important; font-weight:800;
             font-family:'Plus Jakarta Sans','Inter',sans-serif !important;
         }
-
         /* Sidebar */
         section[data-testid="stSidebar"] {
             background: linear-gradient(180deg, rgba(10,16,30,0.92) 0%, rgba(5,8,17,0.96) 100%);
@@ -208,7 +204,6 @@ def _inject_luxury_css() -> None:
         }
         section[data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
         section[data-testid="stSidebar"] * { font-family:'Plus Jakarta Sans','Inter',sans-serif !important; }
-
         /* Inputs / selects / number inputs - frosted glass capsules */
         div[data-baseweb="select"] > div,
         div[data-baseweb="input"] > div,
@@ -242,7 +237,6 @@ def _inject_luxury_css() -> None:
             border: 1px solid rgba(255,255,255,0.12) !important;
             backdrop-filter: blur(18px) !important;
         }
-
         /* Buttons - glowing gradient border, hover levitation */
         .stButton > button {
             position: relative;
@@ -271,7 +265,6 @@ def _inject_luxury_css() -> None:
                         linear-gradient(135deg, #00F5D4, #3B82F6, #7B2CBF) border-box !important;
             box-shadow: 0 10px 28px rgba(0,0,0,0.30), 0 0 24px rgba(0,245,212,0.22), 0 0 36px rgba(123,44,191,0.16);
         }
-
         /* Tabs - frosted glass capsules */
         .stTabs [data-baseweb="tab-list"] {
             gap: 10px;
@@ -298,7 +291,6 @@ def _inject_luxury_css() -> None:
             border: 1px solid rgba(0,245,212,0.28) !important;
             box-shadow: 0 0 24px rgba(0,245,212,0.10);
         }
-
         /* Expanders / alerts / json / plotly / containers */
         div[data-testid="stExpander"], div[data-testid="stAlert"], div[data-testid="stJson"] {
             background: rgba(15, 23, 42, 0.68) !important;
@@ -324,7 +316,6 @@ def _inject_luxury_css() -> None:
             transform: perspective(1000px) rotateX(1deg) rotateY(-1deg) translateY(-3px);
             box-shadow: 0 18px 45px rgba(0,0,0,0.38), 0 0 45px rgba(0,245,212,0.10);
         }
-
         /* Risk/status glass card */
         .sentinel-glass-card {
             background: rgba(15, 23, 42, 0.72);
@@ -349,7 +340,6 @@ def _inject_luxury_css() -> None:
         .sentinel-risk-badge:hover { transform: perspective(1000px) rotateX(4deg) rotateY(-4deg) translateY(-3px) scale(1.02); }
         .sentinel-kicker { color:#9AA8BF; font-size:0.74rem; text-transform:uppercase; letter-spacing:0.18em; font-weight:700; }
         .sentinel-subtle { color:#AAB8CD; font-size:0.86rem; }
-
         /* Animated status banners */
         @keyframes pulse-emerald {
             0%,100% { box-shadow: 0 0 0 0 rgba(0,245,212,0.10), 0 10px 30px rgba(0,0,0,0.32), 0 0 35px rgba(0,245,212,0.12); }
@@ -367,7 +357,6 @@ def _inject_luxury_css() -> None:
         .risk-banner-low { animation: pulse-emerald 2.8s ease-in-out infinite; border-color: rgba(0,245,212,0.28) !important; }
         .risk-banner-medium, .risk-banner-high { animation: pulse-amber 2.2s ease-in-out infinite; border-color: rgba(245,196,81,0.30) !important; }
         .risk-banner-critical { animation: radar-crimson 1.8s ease-out infinite; border-color: rgba(255,42,95,0.34) !important; }
-
         /* 3D virtual transaction card */
         .vcard-wrap { perspective: 1200px; margin: 0.25rem 0 1rem 0; }
         .vcard {
@@ -424,17 +413,13 @@ def _inject_luxury_css() -> None:
         .trust-fill { height:100%; border-radius:999px; background: linear-gradient(90deg, #FF2A5F 0%, #F5C451 45%, #00F5D4 100%); box-shadow:0 0 14px rgba(0,245,212,0.25); }
         .vcard-meta-grid { display:grid; grid-template-columns: 1.2fr 1fr; gap:16px; margin-top: 14px; }
         @media (max-width: 900px) { .vcard-meta-grid { grid-template-columns: 1fr; } .vcard-amount { font-size:1.7rem; } }
-
         /* Progress bar */
         div[data-testid="stProgress"] > div > div {
             background: linear-gradient(90deg, #00F5D4, #3B82F6, #7B2CBF, #FF2A5F);
             box-shadow: 0 0 18px rgba(0,245,212,0.35);
         }
         div[data-testid="stProgress"] > div { background: rgba(255,255,255,0.08); border-radius: 999px; }
-        </style>
-        """ ,
-        unsafe_allow_html=True,
-    )
+        </style>""")
 
 
 def _render_hero_header() -> None:
@@ -747,8 +732,7 @@ def _render_virtual_transaction_card(payload: dict[str, Any], result: dict[str, 
     decision = str((result or {}).get("decision", "PENDING"))
     risk = str((result or {}).get("risk_level", "STANDBY"))
     risk_color = _risk_color(risk) if result else "#00F5D4"
-    st.markdown(
-        textwrap.dedent(f"""
+    st.html(textwrap.dedent(f"""
 <div class="vcard-wrap"><div class="vcard">
   <div class="vcard-top">
     <div><div class="vcard-brand">SENTINEL // VIRTUAL CARD</div><div style="margin-top:10px;"><span class="vcard-badge">Merchant • {merchant}</span></div></div>
@@ -775,9 +759,7 @@ def _render_virtual_transaction_card(payload: dict[str, Any], result: dict[str, 
     <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Risk: <span style="color:{risk_color}; font-weight:700;">{risk}</span></div>
   </div>
 </div></div>
-        """).strip(),
-        unsafe_allow_html=True,
-    )
+""").strip())
 
 
 def _render_result(result: dict[str, Any], tenant: Any) -> None:
@@ -796,8 +778,7 @@ def _render_result(result: dict[str, Any], tenant: Any) -> None:
     k3.metric("Fraud Probability", f"{fraud_prob:.2%}")
     k4.metric("Latency (ms)", f"{float(result.get('latency_ms', 0.0)):.2f}")
 
-    st.markdown(
-        textwrap.dedent(f"""
+    st.html(textwrap.dedent(f"""
 <div class="sentinel-glass-card {banner_class}" style="border-color:{color}55;">
   <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
     <div>
@@ -815,9 +796,7 @@ def _render_result(result: dict[str, Any], tenant: Any) -> None:
     </div>
   </div>
 </div>
-        """).strip(),
-        unsafe_allow_html=True,
-    )
+""").strip())
     st.progress(min(max(fraud_prob, 0.0), 1.0))
     if bool(result.get("is_fraud")):
         st.error(f"Flag reason: {', '.join(str(r) for r in reasons) if reasons else 'N/A'}")
@@ -837,20 +816,17 @@ def _render_result(result: dict[str, Any], tenant: Any) -> None:
     with left:
         _render_risk_gauge(fraud_prob, risk_level)
     with right:
-        st.markdown('<div class="sentinel-glass-card" style="padding:0.6rem 0.8rem 0.2rem 0.8rem;">', unsafe_allow_html=True)
+        st.html('<div class="sentinel-glass-card" style="padding:0.6rem 0.8rem 0.2rem 0.8rem;">')
         _render_shap_chart(top_drivers)
-        st.markdown("</div>", unsafe_allow_html=True)
+        st.html("</div>")
 
     if not top_drivers.empty:
         for _, row in top_drivers.iterrows():
             impact = float(row["Impact Score"])
             chip_color = "#FF2A5F" if impact >= 0 else "#00F5D4"
-            st.markdown(
-                f"<div class='sentinel-subtle' style='margin:0.25rem 0;'>"
+            st.html(f"<div class='sentinel-subtle' style='margin:0.25rem 0;'>"
                 f"<span style='color:{chip_color};font-weight:700;'>{row['Feature']}</span> "
-                f"(<code style='color:{chip_color};font-family:JetBrains Mono,monospace;'>{impact:+.4f}</code>): {row['Reason']}</div>",
-                unsafe_allow_html=True,
-            )
+                f"(<code style='color:{chip_color};font-family:JetBrains Mono,monospace;'>{impact:+.4f}</code>): {row['Reason']}</div>")
     st.caption("SHAP panel shows top rule/model reason drivers from the live scoring response (reason-derived).")
 
 
