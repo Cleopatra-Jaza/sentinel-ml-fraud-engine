@@ -36,6 +36,7 @@ class TrainingConfig(BaseModel):
     n_trials: int = 12
     cost_fn: float = 500.0
     cost_fp: float = 10.0
+    cost_sensitive_objective: bool = False
 
 
 class Settings(BaseModel):

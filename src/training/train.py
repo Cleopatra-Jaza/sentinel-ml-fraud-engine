@@ -152,10 +152,15 @@ def _tune_xgboost(
     seed: int,
     n_trials: int,
     n_jobs: int = 1,
+    sample_weight: np.ndarray | None = None,
 ) -> tuple[dict[str, Any], float]:
     pos = float(np.sum(y_train == 1))
     neg = float(np.sum(y_train == 0))
-    scale_pos_weight = (neg / pos) if pos > 0 else 1.0
+    # When explicit cost-sensitive sample weights are provided, avoid double-counting.
+    if sample_weight is not None:
+        scale_pos_weight = 1.0
+    else:
+        scale_pos_weight = (neg / pos) if pos > 0 else 1.0
 
     def objective(trial: optuna.Trial) -> float:
         params = {
@@ -175,7 +180,13 @@ def _tune_xgboost(
             "tree_method": "hist",
         }
         model = xgb.XGBClassifier(**params)
-        model.fit(x_train, y_train, eval_set=[(x_val, y_val)], verbose=False)
+        model.fit(
+            x_train,
+            y_train,
+            sample_weight=sample_weight,
+            eval_set=[(x_val, y_val)],
+            verbose=False,
+        )
         proba = model.predict_proba(x_val)[:, 1]
         return float(average_precision_score(y_val, proba))
 
@@ -203,6 +214,7 @@ def _tune_lightgbm(
     seed: int,
     n_trials: int,
     n_jobs: int = 1,
+    sample_weight: np.ndarray | None = None,
 ) -> tuple[dict[str, Any], float]:
     def objective(trial: optuna.Trial) -> float:
         params = {
@@ -221,27 +233,29 @@ def _tune_lightgbm(
             "verbose": -1,
         }
         model = lgb.LGBMClassifier(**params)
-        model.fit(
-            x_train,
-            y_train,
-            eval_set=[(x_val, y_val)],
-            callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)],
-        )
+        fit_kwargs: dict[str, Any] = {
+            "eval_set": [(x_val, y_val)],
+            "callbacks": [lgb.early_stopping(stopping_rounds=30, verbose=False)],
+        }
+        if sample_weight is not None:
+            fit_kwargs["sample_weight"] = sample_weight
+        model.fit(x_train, y_train, **fit_kwargs)
         proba = model.predict_proba(x_val)[:, 1]
         return float(average_precision_score(y_val, proba))
 
     study = optuna.create_study(direction="maximize", study_name="lightgbm_fraud")
     study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
     best_params = dict(study.best_params)
-    best_params.update(
-        {
-            "is_unbalance": True,
-            "objective": "binary",
-            "random_state": seed,
-            "n_jobs": n_jobs,
-            "verbose": -1,
-        }
-    )
+    lgb_extra: dict[str, Any] = {
+        "objective": "binary",
+        "random_state": seed,
+        "n_jobs": n_jobs,
+        "verbose": -1,
+    }
+    # Avoid conflicting class-weight strategies when explicit sample weights are used.
+    if sample_weight is None:
+        lgb_extra["is_unbalance"] = True
+    best_params.update(lgb_extra)
     return best_params, float(study.best_value)
 
 
@@ -252,19 +266,27 @@ def _fit_best_model(
     y_train: np.ndarray,
     x_val: np.ndarray,
     y_val: np.ndarray,
+    sample_weight: np.ndarray | None = None,
 ) -> Any:
     if model_name == "xgboost":
         model = xgb.XGBClassifier(**params)
-        model.fit(x_train, y_train, eval_set=[(x_val, y_val)], verbose=False)
-        return model
-    if model_name == "lightgbm":
-        model = lgb.LGBMClassifier(**params)
         model.fit(
             x_train,
             y_train,
+            sample_weight=sample_weight,
             eval_set=[(x_val, y_val)],
-            callbacks=[lgb.early_stopping(stopping_rounds=30, verbose=False)],
+            verbose=False,
         )
+        return model
+    if model_name == "lightgbm":
+        model = lgb.LGBMClassifier(**params)
+        fit_kwargs: dict[str, Any] = {
+            "eval_set": [(x_val, y_val)],
+            "callbacks": [lgb.early_stopping(stopping_rounds=30, verbose=False)],
+        }
+        if sample_weight is not None:
+            fit_kwargs["sample_weight"] = sample_weight
+        model.fit(x_train, y_train, **fit_kwargs)
         return model
     raise ValueError(f"Unsupported model_name: {model_name}")
 
@@ -453,14 +475,35 @@ def run_training(config_path: str = "configs/config.yaml", force: bool = False) 
     n_jobs = int(getattr(cfg.training, "n_jobs", 1))
     cost_fn = float(getattr(cfg.training, "cost_fn", 500.0))
     cost_fp = float(getattr(cfg.training, "cost_fp", 10.0))
+    cost_sensitive_objective = bool(getattr(cfg.training, "cost_sensitive_objective", False))
     seed = cfg.project.random_seed
+    sample_weight = None
+    if cost_sensitive_objective:
+        # Asymmetric sample weights: penalize missed fraud (FN) more than false alarms (FP).
+        # Weight ratio is fn_cost/fp_cost while keeping negative-class weight at 1.0.
+        fn_weight = (cost_fn / cost_fp) if cost_fp > 0 else 1.0
+        sample_weight = np.where(y_train == 1, float(fn_weight), 1.0).astype(np.float32)
+        logger.info(
+            "Cost-sensitive training enabled: applying sample weights "
+            f"(fraud_weight={fn_weight:.4f}, legit_weight=1.0, "
+            f"cost_fn={cost_fn}, cost_fp={cost_fp})"
+        )
     candidates: list[dict[str, Any]] = []
 
     logger.info("Tuning XGBoost (maximizing validation PR-AUC)...")
     xgb_params, xgb_val_pr_auc = _tune_xgboost(
-        x_train, y_train, x_val, y_val, seed, n_trials, n_jobs=n_jobs
+        x_train,
+        y_train,
+        x_val,
+        y_val,
+        seed,
+        n_trials,
+        n_jobs=n_jobs,
+        sample_weight=sample_weight,
     )
-    xgb_model = _fit_best_model("xgboost", xgb_params, x_train, y_train, x_val, y_val)
+    xgb_model = _fit_best_model(
+        "xgboost", xgb_params, x_train, y_train, x_val, y_val, sample_weight=sample_weight
+    )
     xgb_test_metrics = _evaluate(xgb_model, x_test, y_test)
     candidates.append(
         {
@@ -478,9 +521,18 @@ def run_training(config_path: str = "configs/config.yaml", force: bool = False) 
     logger.info("Tuning LightGBM (maximizing validation PR-AUC)...")
     try:
         lgb_params, lgb_val_pr_auc = _tune_lightgbm(
-            x_train, y_train, x_val, y_val, seed, n_trials, n_jobs=n_jobs
+            x_train,
+            y_train,
+            x_val,
+            y_val,
+            seed,
+            n_trials,
+            n_jobs=n_jobs,
+            sample_weight=sample_weight,
         )
-        lgb_model = _fit_best_model("lightgbm", lgb_params, x_train, y_train, x_val, y_val)
+        lgb_model = _fit_best_model(
+            "lightgbm", lgb_params, x_train, y_train, x_val, y_val, sample_weight=sample_weight
+        )
         lgb_test_metrics = _evaluate(lgb_model, x_test, y_test)
         candidates.append(
             {
@@ -593,6 +645,7 @@ def run_training(config_path: str = "configs/config.yaml", force: bool = False) 
         "categorical_features": list(CATEGORICAL_FEATURES),
         "optimal_threshold": float(optimal_threshold),
         "threshold_optimization": threshold_details,
+        "cost_sensitive_objective": bool(cost_sensitive_objective),
         "winner_model": winner["name"],
         "winner_test_metrics": {k: float(v) for k, v in winner["test_metrics"].items()},
         "onnx_verification": onnx_check,

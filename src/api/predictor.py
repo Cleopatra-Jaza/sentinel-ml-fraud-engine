@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import joblib
 import numpy as np
 import onnxruntime as ort
 import pandas as pd
+from prometheus_client import Counter
 
 try:
     import shap
@@ -23,6 +27,11 @@ from loguru import logger
 
 from src.api.schemas import RiskFactor, TransactionRequest
 from src.features.engineering import ALL_MODEL_FEATURES
+
+CANARY_AUTO_ROLLBACKS_TOTAL = Counter(
+    "canary_auto_rollbacks_total",
+    "Total automatic canary rollbacks triggered by disagreement spikes",
+)
 
 
 class FraudPredictor:
@@ -44,6 +53,16 @@ class FraudPredictor:
         self.shadow_mode = False
         self.shadow_source: str | None = None
         self._shadow_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="shadow-model")
+
+        # Canary rollout / automated rollback state.
+        self.canary_traffic_percent: int = self._read_canary_percent()
+        self.canary_rolled_back: bool = False
+        self._canary_lock = Lock()
+        self._canary_window: deque[bool] = deque(maxlen=40)
+        self._canary_min_samples = 10
+        self._canary_disagreements = 0
+        self._canary_false_positives = 0
+        self._canary_total = 0
 
     def load(self) -> None:
         preprocessor_path = self.artifacts_dir / "preprocessor.joblib"
@@ -83,6 +102,21 @@ class FraudPredictor:
         logger.info(
             f"Loaded fraud predictor artifacts from {self.artifacts_dir} (model={self.model_name})"
         )
+
+    @staticmethod
+    def _read_canary_percent() -> int:
+        raw = os.getenv("CANARY_TRAFFIC_PERCENT", "0").strip()
+        try:
+            value = int(float(raw))
+        except ValueError:
+            value = 0
+        return max(0, min(100, value))
+
+    @staticmethod
+    def _deterministic_bucket(*parts: str) -> int:
+        key = "|".join(parts).encode("utf-8")
+        digest = hashlib.sha256(key).hexdigest()
+        return int(digest[:8], 16) % 100
 
     def _build_explainer(self, model: Any) -> shap.TreeExplainer | None:
         try:
@@ -185,8 +219,15 @@ class FraudPredictor:
     def _predict_probability_onnx(self, transformed: np.ndarray) -> float:
         if self.onnx_session is None:
             raise RuntimeError("ONNX session is not loaded.")
+        return self._predict_probability_from_session(
+            self.onnx_session, self._onnx_input_name, transformed
+        )
+
+    def _predict_probability_from_session(
+        self, session: ort.InferenceSession, input_name: str, transformed: np.ndarray
+    ) -> float:
         x = np.asarray(transformed, dtype=np.float32)
-        outputs = self.onnx_session.run(None, {self._onnx_input_name: x})
+        outputs = session.run(None, {input_name: x})
         # Common ONNX layout: [label, probabilities]. Probabilities may be list[dict] or array.
         raw = outputs[0] if len(outputs) == 1 else outputs[1]
         prob = self._extract_positive_probability(raw)
@@ -195,16 +236,90 @@ class FraudPredictor:
     def _predict_probability_shadow(self, transformed: np.ndarray) -> float:
         """Run shadow/challenger inference (ONNX challenger or simulated joblib model)."""
         if self.shadow_session is not None:
-            x = np.asarray(transformed, dtype=np.float32)
-            outputs = self.shadow_session.run(None, {self._shadow_input_name: x})
-            raw = outputs[0] if len(outputs) == 1 else outputs[1]
-            prob = self._extract_positive_probability(raw)
-            return float(np.clip(prob, 0.0, 1.0))
+            return self._predict_probability_from_session(
+                self.shadow_session, self._shadow_input_name, transformed
+            )
         if self.best_model is None:
             raise RuntimeError("Shadow model is not available.")
         x = np.asarray(transformed, dtype=np.float32)
         prob = float(self.best_model.predict_proba(x)[:, 1][0])
         return float(np.clip(prob, 0.0, 1.0))
+
+    def _canary_eligible(self, request: TransactionRequest) -> bool:
+        return (
+            self.shadow_session is not None
+            and not self.canary_rolled_back
+            and self.canary_traffic_percent > 0
+        )
+
+    def _select_canary(self, request: TransactionRequest) -> bool:
+        if not self._canary_eligible(request):
+            return False
+        bucket = self._deterministic_bucket(
+            str(request.user_id), str(request.transaction_id), str(request.timestamp)
+        )
+        return bucket < self.canary_traffic_percent
+
+    def _record_canary_outcome(
+        self,
+        *,
+        champion_prob: float,
+        challenger_prob: float,
+        champion_is_fraud: bool,
+        challenger_is_fraud: bool,
+    ) -> dict[str, Any]:
+        disagreement = champion_is_fraud != challenger_is_fraud
+        false_positive = bool(challenger_is_fraud and not champion_is_fraud)
+        with self._canary_lock:
+            self._canary_total += 1
+            self._canary_window.append(disagreement)
+            if disagreement:
+                self._canary_disagreements += 1
+            if false_positive:
+                self._canary_false_positives += 1
+
+            window_total = len(self._canary_window)
+            window_disagreements = sum(1 for v in self._canary_window if v)
+            disagreement_rate = (
+                float(window_disagreements) / float(window_total) if window_total else 0.0
+            )
+            fp_rate = (
+                float(self._canary_false_positives) / float(self._canary_total)
+                if self._canary_total
+                else 0.0
+            )
+            rolled_back = False
+            if (
+                window_total >= self._canary_min_samples
+                and disagreement_rate > 0.25
+                and not self.canary_rolled_back
+            ):
+                self.canary_rolled_back = True
+                self.canary_traffic_percent = 0
+                rolled_back = True
+                with contextlib.suppress(Exception):
+                    CANARY_AUTO_ROLLBACKS_TOTAL.inc()
+                logger.warning(
+                    "Canary auto-rollback triggered: "
+                    f"disagreement_rate={disagreement_rate:.3f} over {window_total} samples "
+                    f"(disagreements={window_disagreements}, "
+                    f"fp_count={self._canary_false_positives}, "
+                    f"fp_rate={fp_rate:.3f}); canary traffic reset to 0%."
+                )
+
+            return {
+                "canary_evaluated": True,
+                "canary_disagreement": disagreement,
+                "canary_false_positive": false_positive,
+                "canary_disagreement_rate_window": disagreement_rate,
+                "canary_false_positive_rate": fp_rate,
+                "canary_window_size": window_total,
+                "canary_rolled_back": self.canary_rolled_back,
+                "canary_rollback_triggered": rolled_back,
+                "canary_traffic_percent": self.canary_traffic_percent,
+                "champion_prob": float(champion_prob),
+                "challenger_prob": float(challenger_prob),
+            }
 
     def _append_shadow_log(self, record: dict[str, Any]) -> None:
         path = Path("data/processed/shadow_logs.jsonl")
@@ -532,6 +647,14 @@ class FraudPredictor:
         is_fraud = bool(fraud_probability >= threshold)
         top_risk_reasons = self._build_top_risk_factors(transformed, request, velocity_context)
 
+        selected_by_canary = self._select_canary(request)
+        canary_info: dict[str, Any] = {
+            "canary_enabled": self.shadow_session is not None and self.canary_traffic_percent > 0,
+            "canary_selected": bool(selected_by_canary),
+            "canary_traffic_percent": int(self.canary_traffic_percent),
+            "canary_rolled_back": bool(self.canary_rolled_back),
+        }
+
         # Shadow comparison is async/non-blocking and never alters champion response.
         self._schedule_shadow_comparison(
             transformed=transformed,
@@ -541,7 +664,32 @@ class FraudPredictor:
             disagreement_counter=shadow_disagreement_counter,
         )
 
-        return {
+        if selected_by_canary:
+            try:
+                challenger_prob = self._predict_probability_shadow(transformed)
+                challenger_is_fraud = bool(challenger_prob >= threshold)
+                canary_eval = self._record_canary_outcome(
+                    champion_prob=fraud_probability,
+                    challenger_prob=challenger_prob,
+                    champion_is_fraud=is_fraud,
+                    challenger_is_fraud=challenger_is_fraud,
+                )
+                canary_info.update(canary_eval)
+                # After rollback trigger, keep serving champion; before trigger this request
+                # was routed to canary.
+                if not canary_eval.get("canary_rollback_triggered", False):
+                    fraud_probability = challenger_prob
+                    is_fraud = challenger_is_fraud
+                    decision_source = "ML_ONNX_CANARY"
+                    top_risk_reasons = self._build_top_risk_factors(
+                        transformed, request, velocity_context
+                    )
+                else:
+                    decision_source = "ML_ONNX_CANARY_ROLLED_BACK"
+            except Exception as exc:
+                logger.warning(f"Canary inference failed ({exc}); serving champion.")
+
+        response = {
             "fraud_probability": fraud_probability,
             "is_fraud": is_fraud,
             "risk_level": self._risk_level(fraud_probability),
@@ -549,3 +697,5 @@ class FraudPredictor:
             "top_risk_reasons": top_risk_reasons,
             "decision_source": decision_source,
         }
+        response.update(canary_info)
+        return response

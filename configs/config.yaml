@@ -25,3 +25,4 @@ training:
   n_trials: 12
   cost_fn: 500.0
   cost_fp: 10.0
+  cost_sensitive_objective: false

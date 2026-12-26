@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -20,9 +21,12 @@ from loguru import logger
 from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from src.api.bandit import BANDIT_EXPLORATION_DECISIONS_TOTAL, ExplorationPolicy
 from src.api.billing import TENANT_API_REQUESTS_TOTAL, BillingMeter
 from src.api.database import init_db, persist_analyst_feedback, persist_inference_audit_log
+from src.api.entity_graph import EntityGraphEngine
 from src.api.feature_store import OnlineFeatureStore
+from src.api.outbox import AsyncAuditOutbox
 from src.api.predictor import FraudPredictor
 from src.api.rules import RuleEngine
 from src.api.schemas import (
@@ -39,6 +43,7 @@ from src.api.schemas import (
     GatewayWebhookResponse,
     HealthResponse,
     PredictionResponse,
+    RiskFactor,
     TransactionRequest,
 )
 from src.api.security import hash_pii
@@ -79,6 +84,7 @@ ANALYST_FEEDBACK_TOTAL = Counter(
 )
 # Imported for registration at module import time.
 _TENANT_API_REQUESTS_TOTAL = TENANT_API_REQUESTS_TOTAL
+_BANDIT_EXPLORATION_DECISIONS_TOTAL = BANDIT_EXPLORATION_DECISIONS_TOTAL
 GATEWAY_WEBHOOK_EVENTS_TOTAL = Counter(
     "gateway_webhook_events_total",
     "Total gateway webhook events by provider and decision",
@@ -245,10 +251,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "data/processed/tenant_usage.json", session_factory=session_factory
     )
     app.state.webhook_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="webhook")
+    app.state.exploration_policy = ExplorationPolicy()
+    app.state.audit_outbox = AsyncAuditOutbox(maxsize=2000, workers=1)
 
     feature_store = OnlineFeatureStore(cfg.redis)
     await feature_store.connect()
     app.state.feature_store = feature_store
+
+    entity_graph = EntityGraphEngine(cfg.redis)
+    await entity_graph.connect()
+    app.state.entity_graph = entity_graph
 
     predictor = FraudPredictor("artifacts")
     try:
@@ -265,7 +277,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         app.state.webhook_executor.shutdown(wait=False, cancel_futures=False)
+        with contextlib.suppress(Exception):
+            app.state.audit_outbox.close(drain=True)
         await feature_store.close()
+        await entity_graph.close()
         logger.info("FastAPI lifespan shutdown complete.")
 
 
@@ -589,11 +604,74 @@ async def health(request: Request) -> HealthResponse:
     )
 
 
+def _graph_risk_reasons(graph_context: dict[str, Any]) -> list[RiskFactor]:
+    reasons: list[RiskFactor] = []
+    linked_users = int(graph_context.get("linked_users_on_device", 0) or 0)
+    linked_devices = int(graph_context.get("linked_devices_for_user", 0) or 0)
+    if linked_users >= 3:
+        reasons.append(
+            RiskFactor(
+                feature="graph_linked_users_on_device",
+                impact_score=min(1.0, 0.25 + 0.1 * max(0, linked_users - 2)),
+                reason=(
+                    "Device '"
+                    + str(graph_context.get("device_id"))
+                    + f"' is linked to {linked_users} users; "
+                    "possible fraud ring/account takeover cluster."
+                ),
+            )
+        )
+    if linked_devices >= 4:
+        reasons.append(
+            RiskFactor(
+                feature="graph_linked_devices_for_user",
+                impact_score=min(1.0, 0.2 + 0.08 * max(0, linked_devices - 3)),
+                reason=(
+                    "User '"
+                    + str(graph_context.get("user_id"))
+                    + f"' is linked to {linked_devices} devices; "
+                    "possible mule/ring behavior."
+                ),
+            )
+        )
+    return reasons
+
+
+def _apply_graph_risk(
+    result: dict[str, Any], graph_context: dict[str, Any]
+) -> dict[str, Any]:
+    if not graph_context.get("is_fraud_ring_suspect"):
+        return result
+
+    updated = dict(result)
+    reasons = list(updated.get("top_risk_reasons", []))
+    existing_features = {
+        (r.feature if hasattr(r, "feature") else r.get("feature")) for r in reasons
+    }
+    for reason in _graph_risk_reasons(graph_context):
+        if reason.feature not in existing_features:
+            reasons.insert(0, reason)
+    updated["top_risk_reasons"] = reasons[:5]
+
+    if str(updated.get("decision_source", "")) == "RULE_FAST_PASS":
+        return updated
+
+    prob = float(updated.get("fraud_probability", 0.0))
+    elevated = max(prob, 0.75)
+    updated["fraud_probability"] = elevated
+    updated["is_fraud"] = True
+    updated["risk_level"] = "HIGH" if elevated < 0.85 else "CRITICAL"
+    if str(updated.get("decision_source", "")) == "ML_ONNX":
+        updated["decision_source"] = "ML_ONNX_GRAPH_RING"
+    return updated
+
+
 async def _score_transaction(
     request: Request, payload: TransactionRequest, tenant: TenantConfig
 ) -> PredictionResponse:
     predictor: FraudPredictor = request.app.state.predictor
     feature_store: OnlineFeatureStore = request.app.state.feature_store
+    entity_graph: EntityGraphEngine = request.app.state.entity_graph
 
     if not predictor.is_loaded:
         error = getattr(request.app.state, "model_load_error", "unknown error")
@@ -605,6 +683,12 @@ async def _score_transaction(
         timestamp=payload.timestamp,
         amount=payload.amount,
         tenant_id=tenant.tenant_id,
+    )
+    graph_context = await entity_graph.assess_transaction(
+        tenant_id=tenant.tenant_id,
+        user_id=payload.user_id,
+        device_id=payload.device_id,
+        ip_address=payload.ip_address,
     )
 
     rule_result = RuleEngine.evaluate(payload, hard_block_amount=tenant.hard_block_amount)
@@ -618,6 +702,15 @@ async def _score_transaction(
             custom_threshold=tenant.custom_threshold,
         )
         result.setdefault("decision_source", "ML_ONNX")
+
+    result = _apply_graph_risk(result, graph_context)
+    exploration_policy: ExplorationPolicy = request.app.state.exploration_policy
+    result, explored = exploration_policy.maybe_apply(
+        tenant_id=tenant.tenant_id,
+        transaction_id=payload.transaction_id,
+        user_id=payload.user_id,
+        result=result,
+    )
     latency_ms = (time.perf_counter() - start) * 1000.0
 
     response = PredictionResponse(
@@ -631,6 +724,11 @@ async def _score_transaction(
         top_risk_reasons=result["top_risk_reasons"],
         velocity_context={k: float(v) for k, v in velocity_context.items()},
         decision_source=str(result.get("decision_source", "ML_ONNX")),
+        graph_context={
+            k: (v if isinstance(v, (str, int, float, bool)) else str(v))
+            for k, v in graph_context.items()
+        },
+        is_exploration_traffic=bool(result.get("is_exploration_traffic", explored)),
     )
 
     FRAUD_PREDICTIONS_TOTAL.labels(risk_level=response.risk_level).inc()
@@ -681,27 +779,28 @@ async def _score_transaction(
         "model_name": predictor.model_name,
         "feature_contract": ALL_MODEL_FEATURES,
     }
-    try:
-        _append_jsonl(Path("data/processed/inference_logs.jsonl"), log_record)
-    except Exception as exc:
-        logger.warning(f"Failed to append inference log: {exc}")
-
-    try:
-        persist_inference_audit_log(
-            request.app.state.db_session_factory,
-            transaction_id=response.transaction_id,
-            tenant_id=tenant.tenant_id,
-            user_token=user_token,
-            fraud_probability=response.fraud_probability,
-            is_fraud=response.is_fraud,
-            risk_level=response.risk_level,
-            decision_source=response.decision_source,
-            threshold_used=response.threshold_used,
-            audit_hash=audit_hash,
-            created_at=datetime.now(UTC),
-        )
-    except Exception as exc:
-        logger.warning(f"Failed to persist inference audit log to DB: {exc}")
+    outbox: AsyncAuditOutbox = request.app.state.audit_outbox
+    outbox.enqueue(
+        _append_jsonl,
+        Path("data/processed/inference_logs.jsonl"),
+        log_record,
+        name="inference_jsonl_log",
+    )
+    outbox.enqueue(
+        persist_inference_audit_log,
+        request.app.state.db_session_factory,
+        name="inference_db_audit_log",
+        transaction_id=response.transaction_id,
+        tenant_id=tenant.tenant_id,
+        user_token=user_token,
+        fraud_probability=response.fraud_probability,
+        is_fraud=response.is_fraud,
+        risk_level=response.risk_level,
+        decision_source=response.decision_source,
+        threshold_used=response.threshold_used,
+        audit_hash=audit_hash,
+        created_at=datetime.now(UTC),
+    )
 
     logger.info(
         "prediction txn_id={} user_id={} prob={:.6f} fraud={} risk={} latency_ms={:.3f}",

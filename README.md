@@ -300,6 +300,36 @@ Scenario mix:
 
 > Measured with: `locust -f tests/load/locustfile.py --host http://127.0.0.1:8001 --headless -u 20 -r 5 --run-time 20s --only-summary` (local dev machine, in-memory feature store, warm model).
 
+## Principal Architect & Distributed Scale Capabilities
+
+### Fraud Ring Entity Graph
+- `src/api/entity_graph.py` implements a real-time `EntityGraphEngine` (Redis Sets with in-memory fallback, tenant-isolated) linking `user_id`, `device_id`, and hashed `ip_address` (`ip_hash`, PII-safe).
+- `TransactionRequest` accepts optional `device_id` / `ip_address` (defaults preserve backward compatibility). Graph signals (`linked_users_on_device`, `linked_devices_for_user`, `is_fraud_ring_suspect`) are computed per request.
+- Ring rule: suspect when `linked_users_on_device >= 3` or `linked_devices_for_user >= 4`; risk is elevated and graph attribution is appended to `top_risk_reasons`. `graph_context` is returned in `PredictionResponse` and wired into `/api/v1/predict` and `/api/v1/predict/batch`.
+
+### Multi-Armed Bandit Censored-Data Exploration
+- `src/api/bandit.py` implements deterministic `ExplorationPolicy` controlled by `EXPLORATION_RATE` (default `0.02`, 2%).
+- Eligible only for borderline `MEDIUM`/`HIGH` scores in `[0.35, 0.75)`; never explores `CRITICAL` or `RULE_HARD_BLOCK` decisions.
+- When triggered, response is marked `is_exploration_traffic=true` and passed through as controlled non-fraud (`is_fraud=false`) to observe ground-truth labels and reduce selection bias.
+- Prometheus counter: `bandit_exploration_decisions_total{tenant_id}`.
+
+### Cost-Sensitive Sample Weighting
+- `src/training/train.py` supports `training.cost_sensitive_objective: true` (`configs/config.yaml`).
+- Applies asymmetric sample weights using the `fn_cost / fp_cost` ratio during XGBoost/LightGBM fit/tuning so tree splits optimize financial loss (missed-fraud cost) alongside threshold optimization.
+
+### Async Outbox Hot-Path
+- `src/api/outbox.py` provides a thread-safe bounded `AsyncAuditOutbox` with background flush worker.
+- SQLAlchemy audit writes and JSONL inference-log appends are enqueued off the prediction hot path; `flush()` is exposed for deterministic tests.
+
+### Automated Canary Rollback
+- `src/api/predictor.py` supports canary rollout via `CANARY_TRAFFIC_PERCENT` (default `0`, clamped `0..100`) routing selected traffic to `artifacts/challenger_model.onnx`.
+- Tracks disagreement/false-positive canary outcomes over a sliding window; if disagreement rate exceeds 25% (min samples), triggers automated rollback (`canary_rolled_back=true`, traffic reset to 0%) and increments Prometheus `canary_auto_rollbacks_total`.
+
+### Kubernetes HPA Manifests
+- `deploy/k8s/deployment.yaml`: FastAPI Deployment with `/health` readiness/liveness probes, CPU/memory requests+limits, and `DATABASE_URL` / `REDIS_URL` (plus optional API key) secret refs.
+- `deploy/k8s/service.yaml`: ClusterIP Service exposing port `80 -> 8000`.
+- `deploy/k8s/hpa.yaml`: HorizontalPodAutoscaler scaling `2..10` replicas at `70%` average CPU utilization.
+
 ## Platform Visuals & Merchant Portal
 
 Add screenshots/artifacts to `docs/screenshots/` for demos and stakeholder review (the folder includes `.gitkeep`).

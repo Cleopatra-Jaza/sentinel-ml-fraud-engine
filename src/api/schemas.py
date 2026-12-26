@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,8 @@ class TransactionRequest(BaseModel):
     device_trust_score: float = Field(ge=0.0, le=1.0)
     ip_country_match: int = Field(ge=0, le=1)
     distance_from_home_km: float = Field(ge=0.0)
+    device_id: str = "DEV_UNKNOWN"
+    ip_address: str = "0.0.0.0"
 
 
 class RiskFactor(BaseModel):
@@ -43,6 +45,8 @@ class PredictionResponse(BaseModel):
     top_risk_reasons: list[RiskFactor]
     velocity_context: dict[str, float]
     decision_source: str = "ML_ONNX"
+    graph_context: dict[str, Any] = Field(default_factory=dict)
+    is_exploration_traffic: bool = False
 
 
 class HealthResponse(BaseModel):
