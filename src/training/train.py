@@ -157,10 +157,7 @@ def _tune_xgboost(
     pos = float(np.sum(y_train == 1))
     neg = float(np.sum(y_train == 0))
     # When explicit cost-sensitive sample weights are provided, avoid double-counting.
-    if sample_weight is not None:
-        scale_pos_weight = 1.0
-    else:
-        scale_pos_weight = (neg / pos) if pos > 0 else 1.0
+    scale_pos_weight = 1.0 if sample_weight is not None else neg / pos if pos > 0 else 1.0
 
     def objective(trial: optuna.Trial) -> float:
         params = {
