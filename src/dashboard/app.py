@@ -9,6 +9,7 @@ os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
 import asyncio
 import json
 import sys
+import textwrap
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -438,125 +439,125 @@ def _inject_luxury_css() -> None:
 
 def _render_hero_header() -> None:
     components.html(
-        """
-        <html><head><meta charset="utf-8"/>
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-        <style>
-        body{margin:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans','Inter',sans-serif;}
-        .wrap{position:relative;height:390px;border-radius:28px;overflow:hidden;
-          background:
-            radial-gradient(900px 420px at 72% 42%, rgba(0,245,212,0.16) 0%, rgba(123,44,191,0.10) 28%, rgba(8,14,28,0.0) 60%),
-            radial-gradient(circle at 75% 45%, rgba(35,58,110,0.55) 0%, rgba(8,14,28,0.94) 45%, rgba(2,4,10,1) 100%);
-          border:1px solid rgba(255,255,255,0.12);
-          box-shadow:0 24px 70px rgba(0,0,0,0.50), 0 0 80px rgba(0,245,212,0.10), 0 0 120px rgba(123,44,191,0.10);}
-        .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(0,245,212,0.055) 1px, transparent 1px),linear-gradient(90deg, rgba(123,44,191,0.05) 1px, transparent 1px);
-          background-size:46px 46px;mask-image:radial-gradient(circle at 72% 45%, black 0%, transparent 75%);opacity:0.75;}
-        .glow-a{position:absolute;width:420px;height:420px;right:14%;top:2%;border-radius:50%;background:radial-gradient(circle, rgba(0,245,212,0.22), rgba(0,245,212,0.0) 68%);filter:blur(10px);}
-        .glow-b{position:absolute;width:340px;height:340px;right:24%;top:28%;border-radius:50%;background:radial-gradient(circle, rgba(123,44,191,0.26), rgba(123,44,191,0.0) 70%);filter:blur(12px);}
-        .content{position:absolute;left:42px;top:50%;transform:translateY(-50%);z-index:6;max-width:48%;}
-        .eyebrow{color:#95A8C2;font-size:12px;letter-spacing:0.28em;text-transform:uppercase;margin-bottom:14px;font-weight:700;}
-        .title{font-family:'Plus Jakarta Sans','Inter',sans-serif;font-weight:800;font-size:46px;line-height:1.04;letter-spacing:-0.01em;margin:0;
-          background:linear-gradient(95deg,#F7FAFF 0%,#D7EEFF 28%,#00F5D4 58%,#A78BFA 100%);
-          -webkit-background-clip:text;-webkit-text-fill-color:transparent;
-          filter:drop-shadow(0 0 22px rgba(0,245,212,0.16));}
-        .sub{margin-top:18px;color:#AAB8CD;font-size:14px;line-height:1.75;max-width:560px;font-family:'Inter',sans-serif;}
-        .pills{margin-top:24px;display:flex;gap:10px;flex-wrap:wrap;}
-        .pill{padding:9px 14px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
-          color:#E4EFFB;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.13);backdrop-filter:blur(12px);
-          box-shadow:0 0 18px rgba(0,245,212,0.08), inset 0 1px 0 rgba(255,255,255,0.10);}
-        .pill.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#00F5D4;margin-right:8px;vertical-align:middle;box-shadow:0 0 12px #00F5D4;}
-        canvas{position:absolute;inset:0;width:100%;height:100%;z-index:2;}
-        .float-card{position:absolute; right:40px; bottom:48px; width:290px; height:176px; z-index:7;border-radius:20px; padding:18px;
-          background:radial-gradient(240px 120px at 10% 0%, rgba(0,245,212,0.24), transparent 55%),radial-gradient(220px 140px at 100% 20%, rgba(123,44,191,0.35), transparent 55%),linear-gradient(135deg, rgba(24,36,62,0.78), rgba(10,16,30,0.84));
-          border:1px solid rgba(255,255,255,0.18);backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
-          box-shadow:0 24px 55px rgba(0,0,0,0.45), 0 0 45px rgba(0,245,212,0.10), 0 0 55px rgba(123,44,191,0.14), inset 0 1px 0 rgba(255,255,255,0.16);
-          transform-style:preserve-3d; transition:transform 0.18s ease-out; will-change:transform; overflow:hidden;}
-        .float-card::after{content:"";position:absolute;top:-30%;right:-10%;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle at 30% 30%, rgba(255,255,255,0.20), rgba(255,255,255,0.0) 68%);pointer-events:none;}
-        .fc-top{display:flex;justify-content:space-between;align-items:flex-start;}
-        .fc-brand{font-size:10px;letter-spacing:0.18em;color:#EAF4FF;font-weight:800;}
-        .fc-chip{width:42px;height:32px;border-radius:8px;background:linear-gradient(135deg,#F6D77A,#B88A2B);box-shadow:inset 0 1px 2px rgba(255,255,255,0.55);}
-        .fc-label{margin-top:26px;color:#A9B9CF;font-size:9px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;}
-        .fc-amt{margin-top:6px;font-size:28px;font-weight:800;letter-spacing:-0.01em;background:linear-gradient(135deg,#FFFFFF,#00F5D4 55%,#C4B5FD);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
-        .fc-row{display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px;gap:10px;}
-        .fc-mini{font-family:'JetBrains Mono',monospace;font-size:10px;color:#DCE8F8;}
-        .fc-pill{padding:6px 9px;border-radius:999px;font-size:9px;font-weight:800;color:#00F5D4;background:rgba(0,245,212,0.10);border:1px solid rgba(0,245,212,0.28);box-shadow:0 0 16px rgba(0,245,212,0.10);}
-        .badge{position:absolute;left:42px;bottom:24px;z-index:6;padding:10px 14px;border-radius:14px;background:rgba(10,18,34,0.55);border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(12px);color:#CFE0F5;font-size:11px;letter-spacing:0.08em;font-family:'Plus Jakarta Sans','Inter',sans-serif;}
-        .badge span{color:#00F5D4;} .badge .meta{margin-top:4px;color:#8FA3BA;font-family:'Inter',sans-serif;letter-spacing:0.02em;}
-        @media (max-width: 980px){.content{max-width:62%;left:24px;}.title{font-size:32px;}.float-card{width:240px;height:160px;right:18px;bottom:58px;}.fc-amt{font-size:24px;}}
-        @media (max-width: 720px){.float-card{display:none;}.content{max-width:82%;}}
-        </style></head><body>
-          <div class="wrap" id="wrap">
-            <div class="grid"></div><div class="glow-a"></div><div class="glow-b"></div>
-            <canvas id="c"></canvas>
-            <div class="content">
-              <div class="eyebrow">Fintech-grade decision intelligence</div>
-              <h1 class="title">SENTINEL AI //<br>REAL-TIME FRAUD<br>INTELLIGENCE</h1>
-              <div class="sub">Enterprise hybrid defense combining deterministic rules, ONNX machine learning, and real-time velocity signals for instant, auditable risk decisions.</div>
-              <div class="pills"><div class="pill live">Live Scoring</div><div class="pill">Rules + ONNX</div><div class="pill">Tenant Isolated</div><div class="pill">Audit Ready</div></div>
-            </div>
-            <div class="float-card" id="floatCard">
-              <div class="fc-top"><div class="fc-brand">SENTINEL // VIRTUAL</div><div class="fc-chip"></div></div>
-              <div class="fc-label">Protected Volume</div><div class="fc-amt">$24,890.00</div>
-              <div class="fc-row"><div><div class="fc-label" style="margin-top:0;">Cardholder</div><div class="fc-mini">USR_100245</div></div><div class="fc-pill">LOW RISK</div></div>
-            </div>
-            <div class="badge"><span>●</span> THREAT SURFACE MONITORING <div class="meta">Streaming signals • Entity linkage • Low-latency decisions</div></div>
-          </div>
-        <script>
-        (function(){
-          const canvas=document.getElementById('c'); const wrap=document.getElementById('wrap'); const card=document.getElementById('floatCard');
-          const ctx=canvas.getContext('2d');
-          let w=0,h=0,dpr=Math.min(window.devicePixelRatio||1,2),t=0,mx=0,my=0,tx=0,ty=0;
-          function resize(){const r=wrap.getBoundingClientRect(); w=Math.floor(r.width); h=Math.floor(r.height);
-            canvas.width=Math.floor(w*dpr); canvas.height=Math.floor(h*dpr); canvas.style.width=w+'px'; canvas.style.height=h+'px'; ctx.setTransform(dpr,0,0,dpr,0,0);}
-          window.addEventListener('resize',resize); resize();
-          wrap.addEventListener('mousemove',(e)=>{const r=wrap.getBoundingClientRect(); tx=((e.clientX-r.left)/r.width-0.5)*2; ty=((e.clientY-r.top)/r.height-0.5)*2;
-            const cxm=(e.clientX-r.left)/r.width-0.5; const cym=(e.clientY-r.top)/r.height-0.5;
-            card.style.transform=`perspective(1200px) rotateY(${cxm*14}deg) rotateX(${-cym*10}deg) translateY(-4px)`;});
-          wrap.addEventListener('mouseleave',()=>{tx=0;ty=0; card.style.transform='perspective(1200px) rotateY(-8deg) rotateX(6deg) translateY(0px)';});
-          card.style.transform='perspective(1200px) rotateY(-8deg) rotateX(6deg) translateY(0px)';
-          const N=120, pts=[];
-          for(let i=0;i<N;i++){const u=Math.random(),v=Math.random(),theta=2*Math.PI*u,phi=Math.acos(2*v-1),r=118+Math.random()*18;
-            pts.push({x:r*Math.sin(phi)*Math.cos(theta), y:r*Math.sin(phi)*Math.sin(theta), z:r*Math.cos(phi), p:Math.random()*Math.PI*2, s:0.5+Math.random()*1.4, kind:Math.random()<0.16?'risk':(Math.random()<0.72?'safe':'violet')});}
-          const arcs=[]; for(let i=0;i<7;i++){arcs.push({a:Math.random()*Math.PI*2,b:Math.random()*Math.PI*2,phase:Math.random()*Math.PI*2,life:Math.random()});}
-          function rotY(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x*ca+p.z*sa,y:p.y,z:-p.x*sa+p.z*ca};}
-          function rotX(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x,y:p.y*ca-p.z*sa,z:p.y*sa+p.z*ca};}
-          function project(p,cx,cy,fov){const z=p.z+360,s=fov/z; return {x:cx+p.x*s,y:cy+p.y*s,s:s,z:z,qz:p.z};}
-          function pointOnSphere(lat,lon,r){return {x:r*Math.cos(lat)*Math.cos(lon), y:r*Math.sin(lat), z:r*Math.cos(lat)*Math.sin(lon)};}
-          function drawArc(cx,cy,fov,arc){
-            const p1=pointOnSphere(Math.sin(arc.a)*0.9, arc.a, 128);
-            const p2=pointOnSphere(Math.cos(arc.b)*0.9, arc.b+1.2, 128);
-            const mid={x:(p1.x+p2.x)/2,y:(p1.y+p2.y)/2,z:(p1.z+p2.z)/2}; const mlen=Math.sqrt(mid.x*mid.x+mid.y*mid.y+mid.z*mid.z)||1;
-            const ctrl={x:mid.x/mlen*170,y:mid.y/mlen*170,z:mid.z/mlen*170}; let prev=null;
-            for(let i=0;i<=42;i++){const tt=i/42,omt=1-tt; let p={x:omt*omt*p1.x+2*omt*tt*ctrl.x+tt*tt*p2.x,y:omt*omt*p1.y+2*omt*tt*ctrl.y+tt*tt*p2.y,z:omt*omt*p1.z+2*omt*tt*ctrl.z+tt*tt*p2.z};
-              p=rotX(rotY(p,t*0.35+mx*0.8), -0.35+my*0.5); const pr=project(p,cx,cy,fov);
-              if(prev){const pulse=(Math.sin(t*2.2+arc.phase+tt*6)+1)/2; const alpha=(0.04+0.22*pulse)*(tt>arc.life-0.2&&tt<arc.life+0.2?1.8:0.45);
-                ctx.beginPath(); ctx.moveTo(prev.x,prev.y); ctx.lineTo(pr.x,pr.y); ctx.strokeStyle=i%2===0?`rgba(0,245,212,${alpha})`:`rgba(123,44,191,${alpha*0.9})`; ctx.lineWidth=1.2; ctx.stroke();}
-              prev=pr;}
-            arc.life+=0.0035; if(arc.life>1.2){arc.life=0; arc.a=Math.random()*Math.PI*2; arc.b=Math.random()*Math.PI*2;}
-          }
-          function frame(){t+=0.0085; mx+=(tx-mx)*0.05; my+=(ty-my)*0.05; ctx.clearRect(0,0,w,h);
-            const cx=w*0.70, cy=h*0.52, fov=560;
-            const g=ctx.createRadialGradient(cx,cy,10,cx,cy,320); g.addColorStop(0,'rgba(0,245,212,0.14)'); g.addColorStop(0.35,'rgba(123,44,191,0.10)'); g.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
-            for(let r=0;r<3;r++){const rad=150+r*26; ctx.beginPath(); ctx.ellipse(cx,cy+18,rad*1.12,rad*0.42,-0.22+mx*0.08,0,Math.PI*2); ctx.strokeStyle=r===1?'rgba(123,44,191,0.22)':'rgba(0,245,212,0.16)'; ctx.lineWidth=1; ctx.stroke();}
-            const ry=t*0.42+mx*0.9, rx=-0.38+my*0.55;
-            for(let lat=-60; lat<=60; lat+=30){ctx.beginPath(); for(let lon=0; lon<=360; lon+=6){let p=pointOnSphere(lat*Math.PI/180, lon*Math.PI/180, 128); p=rotX(rotY(p,ry),rx); const pr=project(p,cx,cy,fov); if(lon===0) ctx.moveTo(pr.x,pr.y); else ctx.lineTo(pr.x,pr.y);} ctx.strokeStyle='rgba(0,245,212,0.11)'; ctx.lineWidth=1; ctx.stroke();}
-            for(let lon=0; lon<360; lon+=30){ctx.beginPath(); for(let lat=-90; lat<=90; lat+=6){let p=pointOnSphere(lat*Math.PI/180, lon*Math.PI/180, 128); p=rotX(rotY(p,ry),rx); const pr=project(p,cx,cy,fov); if(lat===-90) ctx.moveTo(pr.x,pr.y); else ctx.lineTo(pr.x,pr.y);} ctx.strokeStyle=(lon%60===0)?'rgba(123,44,191,0.16)':'rgba(0,245,212,0.08)'; ctx.lineWidth=1; ctx.stroke();}
-            for(const arc of arcs){ drawArc(cx,cy,fov,arc); }
-            const projected=[]; for(const p of pts){let q=rotY(p,ry); q=rotX(q,rx); const pr=project(q,cx,cy,fov); projected.push({...p,...pr,qz:q.z});}
-            projected.sort((a,b)=>a.z-b.z);
-            for(let i=0;i<projected.length;i++){const a=projected[i]; for(let j=i+1;j<projected.length;j++){const b=projected[j]; const dx=a.x-b.x,dy=a.y-b.y,d=Math.sqrt(dx*dx+dy*dy); if(d<58){const alpha=(1-d/58)*0.20*(0.35+(a.s/700)); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=(a.kind==='risk'||b.kind==='risk')?`rgba(255,42,95,${alpha})`:(a.kind==='violet'||b.kind==='violet')?`rgba(123,44,191,${alpha})`:`rgba(0,245,212,${alpha})`; ctx.lineWidth=1; ctx.stroke();}}}
-            for(const p of projected){const pulse=0.6+0.4*Math.sin(t*2.2+p.p); const rr=(1.0+p.s*0.75)*p.s*0.55; let color='0,245,212'; if(p.kind==='risk') color='255,42,95'; if(p.kind==='violet') color='167,139,250';
-              const alpha=0.35+0.55*((p.qz+150)/300); ctx.beginPath(); ctx.arc(p.x,p.y,rr+2.8*pulse,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.10*alpha})`; ctx.fill(); ctx.beginPath(); ctx.arc(p.x,p.y,rr,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.88*alpha})`; ctx.fill();}
-            ctx.beginPath(); ctx.arc(cx,cy,132,0,Math.PI*2); ctx.strokeStyle='rgba(0,245,212,0.10)'; ctx.lineWidth=8; ctx.stroke();
-            ctx.beginPath(); ctx.arc(cx,cy,132,0,Math.PI*2); ctx.strokeStyle='rgba(123,44,191,0.10)'; ctx.lineWidth=2; ctx.stroke();
-            requestAnimationFrame(frame);
-          }
-          frame();
-        })();
-        </script></body></html>
-        """,
+        textwrap.dedent("""
+<html><head><meta charset="utf-8"/>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans','Inter',sans-serif;}
+.wrap{position:relative;height:390px;border-radius:28px;overflow:hidden;
+  background:
+    radial-gradient(900px 420px at 72% 42%, rgba(0,245,212,0.16) 0%, rgba(123,44,191,0.10) 28%, rgba(8,14,28,0.0) 60%),
+    radial-gradient(circle at 75% 45%, rgba(35,58,110,0.55) 0%, rgba(8,14,28,0.94) 45%, rgba(2,4,10,1) 100%);
+  border:1px solid rgba(255,255,255,0.12);
+  box-shadow:0 24px 70px rgba(0,0,0,0.50), 0 0 80px rgba(0,245,212,0.10), 0 0 120px rgba(123,44,191,0.10);}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(0,245,212,0.055) 1px, transparent 1px),linear-gradient(90deg, rgba(123,44,191,0.05) 1px, transparent 1px);
+  background-size:46px 46px;mask-image:radial-gradient(circle at 72% 45%, black 0%, transparent 75%);opacity:0.75;}
+.glow-a{position:absolute;width:420px;height:420px;right:14%;top:2%;border-radius:50%;background:radial-gradient(circle, rgba(0,245,212,0.22), rgba(0,245,212,0.0) 68%);filter:blur(10px);}
+.glow-b{position:absolute;width:340px;height:340px;right:24%;top:28%;border-radius:50%;background:radial-gradient(circle, rgba(123,44,191,0.26), rgba(123,44,191,0.0) 70%);filter:blur(12px);}
+.content{position:absolute;left:42px;top:50%;transform:translateY(-50%);z-index:6;max-width:48%;}
+.eyebrow{color:#95A8C2;font-size:12px;letter-spacing:0.28em;text-transform:uppercase;margin-bottom:14px;font-weight:700;}
+.title{font-family:'Plus Jakarta Sans','Inter',sans-serif;font-weight:800;font-size:46px;line-height:1.04;letter-spacing:-0.01em;margin:0;
+  background:linear-gradient(95deg,#F7FAFF 0%,#D7EEFF 28%,#00F5D4 58%,#A78BFA 100%);
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  filter:drop-shadow(0 0 22px rgba(0,245,212,0.16));}
+.sub{margin-top:18px;color:#AAB8CD;font-size:14px;line-height:1.75;max-width:560px;font-family:'Inter',sans-serif;}
+.pills{margin-top:24px;display:flex;gap:10px;flex-wrap:wrap;}
+.pill{padding:9px 14px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
+  color:#E4EFFB;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.13);backdrop-filter:blur(12px);
+  box-shadow:0 0 18px rgba(0,245,212,0.08), inset 0 1px 0 rgba(255,255,255,0.10);}
+.pill.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#00F5D4;margin-right:8px;vertical-align:middle;box-shadow:0 0 12px #00F5D4;}
+canvas{position:absolute;inset:0;width:100%;height:100%;z-index:2;}
+.float-card{position:absolute; right:40px; bottom:48px; width:290px; height:176px; z-index:7;border-radius:20px; padding:18px;
+  background:radial-gradient(240px 120px at 10% 0%, rgba(0,245,212,0.24), transparent 55%),radial-gradient(220px 140px at 100% 20%, rgba(123,44,191,0.35), transparent 55%),linear-gradient(135deg, rgba(24,36,62,0.78), rgba(10,16,30,0.84));
+  border:1px solid rgba(255,255,255,0.18);backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  box-shadow:0 24px 55px rgba(0,0,0,0.45), 0 0 45px rgba(0,245,212,0.10), 0 0 55px rgba(123,44,191,0.14), inset 0 1px 0 rgba(255,255,255,0.16);
+  transform-style:preserve-3d; transition:transform 0.18s ease-out; will-change:transform; overflow:hidden;}
+.float-card::after{content:"";position:absolute;top:-30%;right:-10%;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle at 30% 30%, rgba(255,255,255,0.20), rgba(255,255,255,0.0) 68%);pointer-events:none;}
+.fc-top{display:flex;justify-content:space-between;align-items:flex-start;}
+.fc-brand{font-size:10px;letter-spacing:0.18em;color:#EAF4FF;font-weight:800;}
+.fc-chip{width:42px;height:32px;border-radius:8px;background:linear-gradient(135deg,#F6D77A,#B88A2B);box-shadow:inset 0 1px 2px rgba(255,255,255,0.55);}
+.fc-label{margin-top:26px;color:#A9B9CF;font-size:9px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;}
+.fc-amt{margin-top:6px;font-size:28px;font-weight:800;letter-spacing:-0.01em;background:linear-gradient(135deg,#FFFFFF,#00F5D4 55%,#C4B5FD);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+.fc-row{display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px;gap:10px;}
+.fc-mini{font-family:'JetBrains Mono',monospace;font-size:10px;color:#DCE8F8;}
+.fc-pill{padding:6px 9px;border-radius:999px;font-size:9px;font-weight:800;color:#00F5D4;background:rgba(0,245,212,0.10);border:1px solid rgba(0,245,212,0.28);box-shadow:0 0 16px rgba(0,245,212,0.10);}
+.badge{position:absolute;left:42px;bottom:24px;z-index:6;padding:10px 14px;border-radius:14px;background:rgba(10,18,34,0.55);border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(12px);color:#CFE0F5;font-size:11px;letter-spacing:0.08em;font-family:'Plus Jakarta Sans','Inter',sans-serif;}
+.badge span{color:#00F5D4;} .badge .meta{margin-top:4px;color:#8FA3BA;font-family:'Inter',sans-serif;letter-spacing:0.02em;}
+@media (max-width: 980px){.content{max-width:62%;left:24px;}.title{font-size:32px;}.float-card{width:240px;height:160px;right:18px;bottom:58px;}.fc-amt{font-size:24px;}}
+@media (max-width: 720px){.float-card{display:none;}.content{max-width:82%;}}
+</style></head><body>
+  <div class="wrap" id="wrap">
+    <div class="grid"></div><div class="glow-a"></div><div class="glow-b"></div>
+    <canvas id="c"></canvas>
+    <div class="content">
+      <div class="eyebrow">Fintech-grade decision intelligence</div>
+      <h1 class="title">SENTINEL AI //<br>REAL-TIME FRAUD<br>INTELLIGENCE</h1>
+      <div class="sub">Enterprise hybrid defense combining deterministic rules, ONNX machine learning, and real-time velocity signals for instant, auditable risk decisions.</div>
+      <div class="pills"><div class="pill live">Live Scoring</div><div class="pill">Rules + ONNX</div><div class="pill">Tenant Isolated</div><div class="pill">Audit Ready</div></div>
+    </div>
+    <div class="float-card" id="floatCard">
+      <div class="fc-top"><div class="fc-brand">SENTINEL // VIRTUAL</div><div class="fc-chip"></div></div>
+      <div class="fc-label">Protected Volume</div><div class="fc-amt">$24,890.00</div>
+      <div class="fc-row"><div><div class="fc-label" style="margin-top:0;">Cardholder</div><div class="fc-mini">USR_100245</div></div><div class="fc-pill">LOW RISK</div></div>
+    </div>
+    <div class="badge"><span>●</span> THREAT SURFACE MONITORING <div class="meta">Streaming signals • Entity linkage • Low-latency decisions</div></div>
+  </div>
+<script>
+(function(){
+  const canvas=document.getElementById('c'); const wrap=document.getElementById('wrap'); const card=document.getElementById('floatCard');
+  const ctx=canvas.getContext('2d');
+  let w=0,h=0,dpr=Math.min(window.devicePixelRatio||1,2),t=0,mx=0,my=0,tx=0,ty=0;
+  function resize(){const r=wrap.getBoundingClientRect(); w=Math.floor(r.width); h=Math.floor(r.height);
+    canvas.width=Math.floor(w*dpr); canvas.height=Math.floor(h*dpr); canvas.style.width=w+'px'; canvas.style.height=h+'px'; ctx.setTransform(dpr,0,0,dpr,0,0);}
+  window.addEventListener('resize',resize); resize();
+  wrap.addEventListener('mousemove',(e)=>{const r=wrap.getBoundingClientRect(); tx=((e.clientX-r.left)/r.width-0.5)*2; ty=((e.clientY-r.top)/r.height-0.5)*2;
+    const cxm=(e.clientX-r.left)/r.width-0.5; const cym=(e.clientY-r.top)/r.height-0.5;
+    card.style.transform=`perspective(1200px) rotateY(${cxm*14}deg) rotateX(${-cym*10}deg) translateY(-4px)`;});
+  wrap.addEventListener('mouseleave',()=>{tx=0;ty=0; card.style.transform='perspective(1200px) rotateY(-8deg) rotateX(6deg) translateY(0px)';});
+  card.style.transform='perspective(1200px) rotateY(-8deg) rotateX(6deg) translateY(0px)';
+  const N=120, pts=[];
+  for(let i=0;i<N;i++){const u=Math.random(),v=Math.random(),theta=2*Math.PI*u,phi=Math.acos(2*v-1),r=118+Math.random()*18;
+    pts.push({x:r*Math.sin(phi)*Math.cos(theta), y:r*Math.sin(phi)*Math.sin(theta), z:r*Math.cos(phi), p:Math.random()*Math.PI*2, s:0.5+Math.random()*1.4, kind:Math.random()<0.16?'risk':(Math.random()<0.72?'safe':'violet')});}
+  const arcs=[]; for(let i=0;i<7;i++){arcs.push({a:Math.random()*Math.PI*2,b:Math.random()*Math.PI*2,phase:Math.random()*Math.PI*2,life:Math.random()});}
+  function rotY(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x*ca+p.z*sa,y:p.y,z:-p.x*sa+p.z*ca};}
+  function rotX(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x,y:p.y*ca-p.z*sa,z:p.y*sa+p.z*ca};}
+  function project(p,cx,cy,fov){const z=p.z+360,s=fov/z; return {x:cx+p.x*s,y:cy+p.y*s,s:s,z:z,qz:p.z};}
+  function pointOnSphere(lat,lon,r){return {x:r*Math.cos(lat)*Math.cos(lon), y:r*Math.sin(lat), z:r*Math.cos(lat)*Math.sin(lon)};}
+  function drawArc(cx,cy,fov,arc){
+    const p1=pointOnSphere(Math.sin(arc.a)*0.9, arc.a, 128);
+    const p2=pointOnSphere(Math.cos(arc.b)*0.9, arc.b+1.2, 128);
+    const mid={x:(p1.x+p2.x)/2,y:(p1.y+p2.y)/2,z:(p1.z+p2.z)/2}; const mlen=Math.sqrt(mid.x*mid.x+mid.y*mid.y+mid.z*mid.z)||1;
+    const ctrl={x:mid.x/mlen*170,y:mid.y/mlen*170,z:mid.z/mlen*170}; let prev=null;
+    for(let i=0;i<=42;i++){const tt=i/42,omt=1-tt; let p={x:omt*omt*p1.x+2*omt*tt*ctrl.x+tt*tt*p2.x,y:omt*omt*p1.y+2*omt*tt*ctrl.y+tt*tt*p2.y,z:omt*omt*p1.z+2*omt*tt*ctrl.z+tt*tt*p2.z};
+      p=rotX(rotY(p,t*0.35+mx*0.8), -0.35+my*0.5); const pr=project(p,cx,cy,fov);
+      if(prev){const pulse=(Math.sin(t*2.2+arc.phase+tt*6)+1)/2; const alpha=(0.04+0.22*pulse)*(tt>arc.life-0.2&&tt<arc.life+0.2?1.8:0.45);
+        ctx.beginPath(); ctx.moveTo(prev.x,prev.y); ctx.lineTo(pr.x,pr.y); ctx.strokeStyle=i%2===0?`rgba(0,245,212,${alpha})`:`rgba(123,44,191,${alpha*0.9})`; ctx.lineWidth=1.2; ctx.stroke();}
+      prev=pr;}
+    arc.life+=0.0035; if(arc.life>1.2){arc.life=0; arc.a=Math.random()*Math.PI*2; arc.b=Math.random()*Math.PI*2;}
+  }
+  function frame(){t+=0.0085; mx+=(tx-mx)*0.05; my+=(ty-my)*0.05; ctx.clearRect(0,0,w,h);
+    const cx=w*0.70, cy=h*0.52, fov=560;
+    const g=ctx.createRadialGradient(cx,cy,10,cx,cy,320); g.addColorStop(0,'rgba(0,245,212,0.14)'); g.addColorStop(0.35,'rgba(123,44,191,0.10)'); g.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+    for(let r=0;r<3;r++){const rad=150+r*26; ctx.beginPath(); ctx.ellipse(cx,cy+18,rad*1.12,rad*0.42,-0.22+mx*0.08,0,Math.PI*2); ctx.strokeStyle=r===1?'rgba(123,44,191,0.22)':'rgba(0,245,212,0.16)'; ctx.lineWidth=1; ctx.stroke();}
+    const ry=t*0.42+mx*0.9, rx=-0.38+my*0.55;
+    for(let lat=-60; lat<=60; lat+=30){ctx.beginPath(); for(let lon=0; lon<=360; lon+=6){let p=pointOnSphere(lat*Math.PI/180, lon*Math.PI/180, 128); p=rotX(rotY(p,ry),rx); const pr=project(p,cx,cy,fov); if(lon===0) ctx.moveTo(pr.x,pr.y); else ctx.lineTo(pr.x,pr.y);} ctx.strokeStyle='rgba(0,245,212,0.11)'; ctx.lineWidth=1; ctx.stroke();}
+    for(let lon=0; lon<360; lon+=30){ctx.beginPath(); for(let lat=-90; lat<=90; lat+=6){let p=pointOnSphere(lat*Math.PI/180, lon*Math.PI/180, 128); p=rotX(rotY(p,ry),rx); const pr=project(p,cx,cy,fov); if(lat===-90) ctx.moveTo(pr.x,pr.y); else ctx.lineTo(pr.x,pr.y);} ctx.strokeStyle=(lon%60===0)?'rgba(123,44,191,0.16)':'rgba(0,245,212,0.08)'; ctx.lineWidth=1; ctx.stroke();}
+    for(const arc of arcs){ drawArc(cx,cy,fov,arc); }
+    const projected=[]; for(const p of pts){let q=rotY(p,ry); q=rotX(q,rx); const pr=project(q,cx,cy,fov); projected.push({...p,...pr,qz:q.z});}
+    projected.sort((a,b)=>a.z-b.z);
+    for(let i=0;i<projected.length;i++){const a=projected[i]; for(let j=i+1;j<projected.length;j++){const b=projected[j]; const dx=a.x-b.x,dy=a.y-b.y,d=Math.sqrt(dx*dx+dy*dy); if(d<58){const alpha=(1-d/58)*0.20*(0.35+(a.s/700)); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=(a.kind==='risk'||b.kind==='risk')?`rgba(255,42,95,${alpha})`:(a.kind==='violet'||b.kind==='violet')?`rgba(123,44,191,${alpha})`:`rgba(0,245,212,${alpha})`; ctx.lineWidth=1; ctx.stroke();}}}
+    for(const p of projected){const pulse=0.6+0.4*Math.sin(t*2.2+p.p); const rr=(1.0+p.s*0.75)*p.s*0.55; let color='0,245,212'; if(p.kind==='risk') color='255,42,95'; if(p.kind==='violet') color='167,139,250';
+      const alpha=0.35+0.55*((p.qz+150)/300); ctx.beginPath(); ctx.arc(p.x,p.y,rr+2.8*pulse,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.10*alpha})`; ctx.fill(); ctx.beginPath(); ctx.arc(p.x,p.y,rr,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.88*alpha})`; ctx.fill();}
+    ctx.beginPath(); ctx.arc(cx,cy,132,0,Math.PI*2); ctx.strokeStyle='rgba(0,245,212,0.10)'; ctx.lineWidth=8; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx,cy,132,0,Math.PI*2); ctx.strokeStyle='rgba(123,44,191,0.10)'; ctx.lineWidth=2; ctx.stroke();
+    requestAnimationFrame(frame);
+  }
+  frame();
+})();
+</script></body></html>
+        """).strip(),
         height=400,
     )
 
@@ -747,34 +748,34 @@ def _render_virtual_transaction_card(payload: dict[str, Any], result: dict[str, 
     risk = str((result or {}).get("risk_level", "STANDBY"))
     risk_color = _risk_color(risk) if result else "#00F5D4"
     st.markdown(
-        f"""
-        <div class="vcard-wrap"><div class="vcard">
-          <div class="vcard-top">
-            <div><div class="vcard-brand">SENTINEL // VIRTUAL CARD</div><div style="margin-top:10px;"><span class="vcard-badge">Merchant • {merchant}</span></div></div>
-            <div class="vcard-chip"></div>
-          </div>
-          <div class="vcard-label">Transaction Amount</div>
-          <div class="vcard-amount">${amount:,.2f}</div>
-          <div class="vcard-meta-grid">
-            <div><div class="vcard-row">
-              <div><div class="vcard-label">User ID</div><div class="vcard-value">{user_id}</div></div>
-              <div><div class="vcard-label">Card Type</div><div class="vcard-value">{card_type}</div></div>
-            </div></div>
-            <div><div class="vcard-label">IP Status</div><div style="margin-top:6px;"><span class="vcard-pill {ip_class}">{ip_label}</span></div></div>
-          </div>
-          <div style="margin-top:16px;">
-            <div style="display:flex; justify-content:space-between; gap:10px; align-items:center;">
-              <div class="vcard-label" style="margin:0;">Device Trust</div>
-              <div style="color:#DCE8F8; font-size:0.78rem; font-family:'JetBrains Mono',monospace;">{device_pct}%</div>
-            </div>
-            <div class="trust-track"><div class="trust-fill" style="width:{device_pct}%;"></div></div>
-          </div>
-          <div style="margin-top:14px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-            <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Decision: <span style="color:{risk_color}; font-weight:700;">{decision}</span></div>
-            <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Risk: <span style="color:{risk_color}; font-weight:700;">{risk}</span></div>
-          </div>
-        </div></div>
-        """,
+        textwrap.dedent(f"""
+<div class="vcard-wrap"><div class="vcard">
+  <div class="vcard-top">
+    <div><div class="vcard-brand">SENTINEL // VIRTUAL CARD</div><div style="margin-top:10px;"><span class="vcard-badge">Merchant • {merchant}</span></div></div>
+    <div class="vcard-chip"></div>
+  </div>
+  <div class="vcard-label">Transaction Amount</div>
+  <div class="vcard-amount">${amount:,.2f}</div>
+  <div class="vcard-meta-grid">
+    <div><div class="vcard-row">
+      <div><div class="vcard-label">User ID</div><div class="vcard-value">{user_id}</div></div>
+      <div><div class="vcard-label">Card Type</div><div class="vcard-value">{card_type}</div></div>
+    </div></div>
+    <div><div class="vcard-label">IP Status</div><div style="margin-top:6px;"><span class="vcard-pill {ip_class}">{ip_label}</span></div></div>
+  </div>
+  <div style="margin-top:16px;">
+    <div style="display:flex; justify-content:space-between; gap:10px; align-items:center;">
+      <div class="vcard-label" style="margin:0;">Device Trust</div>
+      <div style="color:#DCE8F8; font-size:0.78rem; font-family:'JetBrains Mono',monospace;">{device_pct}%</div>
+    </div>
+    <div class="trust-track"><div class="trust-fill" style="width:{device_pct}%;"></div></div>
+  </div>
+  <div style="margin-top:14px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+    <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Decision: <span style="color:{risk_color}; font-weight:700;">{decision}</span></div>
+    <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Risk: <span style="color:{risk_color}; font-weight:700;">{risk}</span></div>
+  </div>
+</div></div>
+        """).strip(),
         unsafe_allow_html=True,
     )
 
@@ -796,25 +797,25 @@ def _render_result(result: dict[str, Any], tenant: Any) -> None:
     k4.metric("Latency (ms)", f"{float(result.get('latency_ms', 0.0)):.2f}")
 
     st.markdown(
-        f"""
-        <div class="sentinel-glass-card {banner_class}" style="border-color:{color}55;">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
-            <div>
-              <div class="sentinel-kicker">Decision Output</div>
-              <div style="font-size:1.05rem; color:#EAF2FF; margin-top:0.2rem;">Hybrid rule + ML inference verdict</div>
-              <div class="sentinel-risk-badge" style="color:{color}; border:1px solid {color}88; background:{color}14; box-shadow:0 0 24px {color}33;">{risk_level}</div>
-              <div class="sentinel-subtle" style="margin-top:10px;">{', '.join(str(r) for r in reasons) if reasons else 'No active risk reasons returned.'}</div>
-            </div>
-            <div style="text-align:right;">
-              <div class="sentinel-kicker">Fraud Probability</div>
-              <div style="font-size:2rem; font-weight:800; color:#F6FAFF; font-family:'Plus Jakarta Sans',sans-serif;">{fraud_prob:.2%}</div>
-              <div class="sentinel-subtle">Latency: {float(result.get("latency_ms", 0.0)):.2f} ms</div>
-              <div class="sentinel-subtle">Source: {str(result.get("decision_source", "N/A"))}</div>
-              <div class="sentinel-subtle">Threshold: {float(result.get('threshold_used', 0.0)):.3f} | Tenant: {tenant.custom_threshold if tenant.custom_threshold is not None else 'model default'}</div>
-            </div>
-          </div>
-        </div>
-        """,
+        textwrap.dedent(f"""
+<div class="sentinel-glass-card {banner_class}" style="border-color:{color}55;">
+  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
+    <div>
+      <div class="sentinel-kicker">Decision Output</div>
+      <div style="font-size:1.05rem; color:#EAF2FF; margin-top:0.2rem;">Hybrid rule + ML inference verdict</div>
+      <div class="sentinel-risk-badge" style="color:{color}; border:1px solid {color}88; background:{color}14; box-shadow:0 0 24px {color}33;">{risk_level}</div>
+      <div class="sentinel-subtle" style="margin-top:10px;">{', '.join(str(r) for r in reasons) if reasons else 'No active risk reasons returned.'}</div>
+    </div>
+    <div style="text-align:right;">
+      <div class="sentinel-kicker">Fraud Probability</div>
+      <div style="font-size:2rem; font-weight:800; color:#F6FAFF; font-family:'Plus Jakarta Sans',sans-serif;">{fraud_prob:.2%}</div>
+      <div class="sentinel-subtle">Latency: {float(result.get("latency_ms", 0.0)):.2f} ms</div>
+      <div class="sentinel-subtle">Source: {str(result.get("decision_source", "N/A"))}</div>
+      <div class="sentinel-subtle">Threshold: {float(result.get('threshold_used', 0.0)):.3f} | Tenant: {tenant.custom_threshold if tenant.custom_threshold is not None else 'model default'}</div>
+    </div>
+  </div>
+</div>
+        """).strip(),
         unsafe_allow_html=True,
     )
     st.progress(min(max(fraud_prob, 0.0), 1.0))
