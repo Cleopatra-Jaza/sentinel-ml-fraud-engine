@@ -132,117 +132,191 @@ def _risk_color(risk_level: str) -> str:
 def _inject_luxury_css() -> None:
     st.markdown(
         """
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Inter:wght@400;500;600;700&display=swap');
         :root {
-            --bg-0:#050811; --bg-1:#0B1120; --glass:rgba(17,25,40,0.65);
-            --glass-strong:rgba(17,25,40,0.82); --border:rgba(255,255,255,0.12);
-            --text:#E8EEF8; --muted:#9AA8BF; --cyan:#00F5D4; --gold:#D4AF37; --danger:#FF2A5F;
+            --bg-0:#050811; --bg-1:#0B1120;
+            --glass: rgba(15, 23, 42, 0.72);
+            --glass-strong: rgba(17, 25, 40, 0.82);
+            --border: rgba(255, 255, 255, 0.14);
+            --text:#EDF4FF; --muted:#9AA9C2;
+            --cyan:#00F5D4; --violet:#7B2CBF; --blue:#3B82F6;
+            --gold:#F5C451; --danger:#FF2A5F;
+        }
+        html, body, [class*="css"] {
+            font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important;
         }
         .stApp {
             background:
-                radial-gradient(1200px 700px at 15% -10%, rgba(0,245,212,0.12), transparent 55%),
-                radial-gradient(900px 500px at 85% 0%, rgba(212,175,55,0.10), transparent 50%),
+                radial-gradient(1200px 700px at 12% -10%, rgba(0,245,212,0.14), transparent 55%),
+                radial-gradient(900px 600px at 88% 0%, rgba(123,44,191,0.18), transparent 52%),
+                radial-gradient(900px 500px at 70% 80%, rgba(59,130,246,0.10), transparent 55%),
                 radial-gradient(circle at 50% 30%, #0B1120 0%, #050811 45%, #02040A 100%);
             color: var(--text);
-            font-family: 'Inter', sans-serif;
         }
         .stApp header { background: transparent; }
-        .block-container { padding-top: 1.1rem; max-width: 1500px; }
-        h1,h2,h3,h4 { font-family:'Orbitron','Inter',sans-serif; letter-spacing:0.03em; color:#F4F7FB; }
-        p,label,.stCaption,[data-testid="stMarkdownContainer"] p { color: var(--muted); }
+        .block-container { padding-top: 1.0rem; max-width: 1520px; }
+        h1,h2,h3,h4,h5,h6 {
+            font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important;
+            letter-spacing: -0.01em;
+            color: #F6FAFF;
+        }
+        p,label,.stCaption,[data-testid="stMarkdownContainer"] p, .stMarkdown { color: var(--muted); }
+        code, pre, .mono { font-family: 'JetBrains Mono', monospace !important; }
 
-        /* Glass KPI metric cards */
+        /* KPI / metric cards - glass + animated hover tilt */
         div[data-testid="stMetric"] {
-            background: var(--glass);
-            backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-            border: 1px solid var(--border); border-radius: 18px;
+            background: linear-gradient(180deg, rgba(18,28,48,0.78), rgba(10,16,30,0.72));
+            backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255,255,255,0.14);
+            border-radius: 20px;
             padding: 18px 18px 14px 18px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,245,212,0.04), 0 0 35px rgba(0,245,212,0.06);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,245,212,0.05), 0 0 40px rgba(123,44,191,0.08);
             transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease, border-color 0.35s ease;
             transform-style: preserve-3d;
+            position: relative;
+            overflow: hidden;
+        }
+        div[data-testid="stMetric"]::before {
+            content:""; position:absolute; inset:0; border-radius:20px; padding:1px;
+            background: linear-gradient(135deg, rgba(0,245,212,0.25), rgba(59,130,246,0.10), rgba(123,44,191,0.22));
+            -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+            -webkit-mask-composite: xor; mask-composite: exclude; pointer-events:none;
         }
         div[data-testid="stMetric"]:hover {
             transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
-            box-shadow: 0 18px 45px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,245,212,0.18), 0 0 45px rgba(0,245,212,0.12);
-            border-color: rgba(0,245,212,0.28);
+            box-shadow: 0 18px 45px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,245,212,0.18), 0 0 55px rgba(0,245,212,0.12);
+            border-color: rgba(0,245,212,0.30);
         }
-        div[data-testid="stMetric"] label { color:#AAB7CC !important; font-weight:600; letter-spacing:0.02em; }
-        div[data-testid="stMetric"] [data-testid="stMetricValue"] { color:#F6FAFF !important; font-weight:700; }
+        div[data-testid="stMetric"] label {
+            color:#AAB8CC !important; font-weight:600; letter-spacing:0.02em;
+            font-family:'Plus Jakarta Sans','Inter',sans-serif !important;
+        }
+        div[data-testid="stMetric"] [data-testid="stMetricValue"] {
+            color:#F7FBFF !important; font-weight:800;
+            font-family:'Plus Jakarta Sans','Inter',sans-serif !important;
+        }
 
         /* Sidebar */
         section[data-testid="stSidebar"] {
             background: linear-gradient(180deg, rgba(10,16,30,0.92) 0%, rgba(5,8,17,0.96) 100%);
-            border-right: 1px solid rgba(255,255,255,0.08);
+            border-right: 1px solid rgba(255,255,255,0.10);
             box-shadow: 10px 0 40px rgba(0,0,0,0.35);
         }
         section[data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
-        section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
-        section[data-testid="stSidebar"] label { color:#C8D5E8; }
+        section[data-testid="stSidebar"] * { font-family:'Plus Jakarta Sans','Inter',sans-serif !important; }
 
-        /* Inputs */
+        /* Inputs / selects / number inputs - frosted glass capsules */
         div[data-baseweb="select"] > div,
         div[data-baseweb="input"] > div,
         div[data-baseweb="base-input"] > div,
-        div[data-testid="stNumberInput"] input,
-        div[data-testid="stTextInput"] input {
-            background: rgba(10,18,32,0.72) !important;
-            border: 1px solid rgba(255,255,255,0.10) !important;
-            color: #ECF3FF !important; border-radius: 12px !important; backdrop-filter: blur(10px);
+        div[data-testid="stNumberInput"] div[data-baseweb="input"] > div,
+        div[data-testid="stTextInput"] div[data-baseweb="input"] > div {
+            background: rgba(15, 23, 42, 0.72) !important;
+            backdrop-filter: blur(20px) !important;
+            -webkit-backdrop-filter: blur(20px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 14px !important;
+            color: #ECF3FF !important;
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.04);
+            min-height: 46px;
         }
         div[data-baseweb="select"] > div:hover,
-        div[data-testid="stTextInput"] input:hover,
-        div[data-testid="stNumberInput"] input:hover {
-            border-color: rgba(0,245,212,0.35) !important;
-            box-shadow: 0 0 0 1px rgba(0,245,212,0.15), 0 0 20px rgba(0,245,212,0.08);
+        div[data-testid="stTextInput"] div[data-baseweb="input"] > div:hover,
+        div[data-testid="stNumberInput"] div[data-baseweb="input"] > div:hover {
+            border-color: rgba(0,245,212,0.42) !important;
+            box-shadow: 0 0 0 1px rgba(0,245,212,0.16), 0 0 24px rgba(0,245,212,0.10) !important;
+        }
+        div[data-testid="stTextInput"] input,
+        div[data-testid="stNumberInput"] input {
+            color: #F1F6FF !important;
+            font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important;
+        }
+        /* select text */
+        div[data-baseweb="select"] span { color: #EDF4FF !important; }
+        div[data-baseweb="popover"], div[data-baseweb="menu"], ul[role="listbox"] {
+            background: rgba(12, 18, 32, 0.96) !important;
+            border: 1px solid rgba(255,255,255,0.12) !important;
+            backdrop-filter: blur(18px) !important;
         }
 
-        /* Buttons */
+        /* Buttons - glowing gradient border, hover levitation */
         .stButton > button {
-            background: linear-gradient(135deg, rgba(0,245,212,0.16), rgba(212,175,55,0.10));
-            color: #F2F8FF; border: 1px solid rgba(0,245,212,0.28); border-radius: 14px;
-            padding: 0.7rem 1.1rem; font-weight: 600; letter-spacing: 0.02em;
-            backdrop-filter: blur(10px);
-            box-shadow: 0 8px 24px rgba(0,0,0,0.28), 0 0 24px rgba(0,245,212,0.08);
-            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease, border-color 0.35s ease;
-            transform-style: preserve-3d;
+            position: relative;
+            background: linear-gradient(rgba(15,23,42,0.88), rgba(15,23,42,0.88)) padding-box,
+                        linear-gradient(135deg, #00F5D4, #3B82F6) border-box !important;
+            border: 1px solid transparent !important;
+            color: #F4F9FF !important;
+            border-radius: 14px !important;
+            padding: 0.72rem 1.15rem !important;
+            font-weight: 700 !important;
+            font-family: 'Plus Jakarta Sans', 'Inter', sans-serif !important;
+            letter-spacing: 0.01em;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.28), 0 0 18px rgba(0,245,212,0.16), 0 0 28px rgba(59,130,246,0.12);
+            transition: transform 0.28s ease, box-shadow 0.28s ease, filter 0.28s ease !important;
+            backdrop-filter: blur(12px);
         }
         .stButton > button:hover {
-            transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
-            border-color: rgba(0,245,212,0.55);
-            box-shadow: 0 14px 36px rgba(0,0,0,0.38), 0 0 35px rgba(0,245,212,0.18);
-            color:#FFFFFF;
+            transform: translateY(-2px) !important;
+            box-shadow: 0 14px 34px rgba(0,0,0,0.36), 0 0 26px rgba(0,245,212,0.26), 0 0 40px rgba(59,130,246,0.20) !important;
+            filter: saturate(1.08);
+            color: #FFFFFF !important;
         }
+        .stButton > button:active { transform: translateY(0px) !important; }
         .stButton > button[kind="primary"] {
-            background: linear-gradient(135deg, rgba(0,245,212,0.28), rgba(0,140,255,0.18));
-            border-color: rgba(0,245,212,0.55);
+            background: linear-gradient(rgba(8,24,38,0.92), rgba(10,18,34,0.92)) padding-box,
+                        linear-gradient(135deg, #00F5D4, #3B82F6, #7B2CBF) border-box !important;
+            box-shadow: 0 10px 28px rgba(0,0,0,0.30), 0 0 24px rgba(0,245,212,0.22), 0 0 36px rgba(123,44,191,0.16);
         }
 
-        /* Tabs */
+        /* Tabs - frosted glass capsules */
         .stTabs [data-baseweb="tab-list"] {
-            gap: 8px; background: rgba(10,16,30,0.45); padding: 8px; border-radius: 16px;
-            border: 1px solid rgba(255,255,255,0.08); backdrop-filter: blur(12px);
+            gap: 10px;
+            background: rgba(15, 23, 42, 0.55);
+            padding: 8px;
+            border-radius: 18px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 10px 30px rgba(0,0,0,0.20);
         }
         .stTabs [data-baseweb="tab"] {
-            background: rgba(255,255,255,0.02); border-radius: 12px; color:#AFC0D8;
-            padding: 10px 16px; font-weight: 600;
+            background: rgba(255,255,255,0.03);
+            border-radius: 12px;
+            color: #AFC0D8;
+            padding: 10px 18px;
+            font-weight: 700;
+            font-family: 'Plus Jakarta Sans','Inter',sans-serif !important;
+            border: 1px solid transparent;
         }
         .stTabs [aria-selected="true"] {
-            background: linear-gradient(135deg, rgba(0,245,212,0.18), rgba(212,175,55,0.10)) !important;
-            color:#F5FBFF !important; border: 1px solid rgba(0,245,212,0.25);
+            background: linear-gradient(135deg, rgba(0,245,212,0.16), rgba(123,44,191,0.14)) !important;
+            color: #F6FBFF !important;
+            border: 1px solid rgba(0,245,212,0.28) !important;
             box-shadow: 0 0 24px rgba(0,245,212,0.10);
         }
 
-        /* Expanders / alerts / json / plotly containers */
+        /* Expanders / alerts / json / plotly / containers */
         div[data-testid="stExpander"], div[data-testid="stAlert"], div[data-testid="stJson"] {
-            background: rgba(13,20,36,0.62) !important;
-            border: 1px solid rgba(255,255,255,0.10); border-radius: 16px;
-            backdrop-filter: blur(14px); box-shadow: 0 8px 28px rgba(0,0,0,0.25);
+            background: rgba(15, 23, 42, 0.68) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 18px !important;
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+        }
+        div[data-testid="stJson"] pre {
+            font-family: 'JetBrains Mono', monospace !important;
+            color: #D8E6F8 !important;
         }
         div[data-testid="stPlotlyChart"] {
-            background: rgba(13,20,36,0.55); border: 1px solid rgba(255,255,255,0.10);
-            border-radius: 18px; padding: 8px; backdrop-filter: blur(14px);
-            box-shadow: 0 10px 30px rgba(0,0,0,0.28), 0 0 35px rgba(0,245,212,0.05);
+            background: rgba(15, 23, 42, 0.60);
+            border: 1px solid rgba(255,255,255,0.14);
+            border-radius: 20px; padding: 8px;
+            backdrop-filter: blur(20px);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.28), 0 0 35px rgba(123,44,191,0.06);
             transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease;
         }
         div[data-testid="stPlotlyChart"]:hover {
@@ -250,35 +324,114 @@ def _inject_luxury_css() -> None:
             box-shadow: 0 18px 45px rgba(0,0,0,0.38), 0 0 45px rgba(0,245,212,0.10);
         }
 
-        /* Risk badge / glass card */
+        /* Risk/status glass card */
         .sentinel-glass-card {
-            background: rgba(17,25,40,0.65); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-            border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; padding: 1rem 1.1rem;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.35), 0 0 35px rgba(0,245,212,0.06);
-            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease; margin-bottom: 0.9rem;
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 20px; padding: 1.1rem 1.2rem;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.35), 0 0 35px rgba(0,245,212,0.05);
+            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease;
+            margin-bottom: 0.9rem;
+            position: relative; overflow: hidden;
         }
         .sentinel-glass-card:hover {
             transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
             box-shadow: 0 18px 45px rgba(0,0,0,0.45), 0 0 45px rgba(0,245,212,0.10);
         }
         .sentinel-risk-badge {
-            display:inline-block; margin-top:0.35rem; padding:0.35rem 0.9rem; border-radius:999px;
-            font-weight:800; letter-spacing:0.08em; font-family:'Orbitron',sans-serif;
+            display:inline-block; margin-top:0.35rem; padding:0.38rem 1rem; border-radius:999px;
+            font-weight:800; letter-spacing:0.10em; font-family:'Plus Jakarta Sans',sans-serif;
             backdrop-filter: blur(10px);
             transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease;
         }
         .sentinel-risk-badge:hover { transform: perspective(1000px) rotateX(4deg) rotateY(-4deg) translateY(-3px) scale(1.02); }
-        .sentinel-kicker { color:#9AA8BF; font-size:0.78rem; text-transform:uppercase; letter-spacing:0.16em; }
-        .sentinel-subtle { color:#AAB8CD; font-size:0.85rem; }
+        .sentinel-kicker { color:#9AA8BF; font-size:0.74rem; text-transform:uppercase; letter-spacing:0.18em; font-weight:700; }
+        .sentinel-subtle { color:#AAB8CD; font-size:0.86rem; }
+
+        /* Animated status banners */
+        @keyframes pulse-emerald {
+            0%,100% { box-shadow: 0 0 0 0 rgba(0,245,212,0.10), 0 10px 30px rgba(0,0,0,0.32), 0 0 35px rgba(0,245,212,0.12); }
+            50% { box-shadow: 0 0 0 6px rgba(0,245,212,0.04), 0 10px 35px rgba(0,0,0,0.34), 0 0 55px rgba(0,245,212,0.22); }
+        }
+        @keyframes pulse-amber {
+            0%,100% { box-shadow: 0 0 0 0 rgba(245,196,81,0.10), 0 10px 30px rgba(0,0,0,0.32), 0 0 30px rgba(245,196,81,0.10); }
+            50% { box-shadow: 0 0 0 6px rgba(245,196,81,0.05), 0 10px 35px rgba(0,0,0,0.34), 0 0 55px rgba(245,196,81,0.20); }
+        }
+        @keyframes radar-crimson {
+            0% { box-shadow: 0 0 0 0 rgba(255,42,95,0.28), 0 10px 30px rgba(0,0,0,0.35), 0 0 35px rgba(255,42,95,0.18); }
+            70% { box-shadow: 0 0 0 14px rgba(255,42,95,0.0), 0 10px 35px rgba(0,0,0,0.36), 0 0 65px rgba(255,42,95,0.28); }
+            100% { box-shadow: 0 0 0 0 rgba(255,42,95,0.0), 0 10px 30px rgba(0,0,0,0.35), 0 0 35px rgba(255,42,95,0.18); }
+        }
+        .risk-banner-low { animation: pulse-emerald 2.8s ease-in-out infinite; border-color: rgba(0,245,212,0.28) !important; }
+        .risk-banner-medium, .risk-banner-high { animation: pulse-amber 2.2s ease-in-out infinite; border-color: rgba(245,196,81,0.30) !important; }
+        .risk-banner-critical { animation: radar-crimson 1.8s ease-out infinite; border-color: rgba(255,42,95,0.34) !important; }
+
+        /* 3D virtual transaction card */
+        .vcard-wrap { perspective: 1200px; margin: 0.25rem 0 1rem 0; }
+        .vcard {
+            position: relative;
+            border-radius: 24px;
+            padding: 24px 24px 20px 24px;
+            background:
+                radial-gradient(600px 220px at 10% 0%, rgba(0,245,212,0.20), transparent 45%),
+                radial-gradient(500px 260px at 95% 20%, rgba(123,44,191,0.28), transparent 50%),
+                linear-gradient(135deg, rgba(20,30,52,0.88), rgba(8,14,28,0.92));
+            border: 1px solid rgba(255,255,255,0.16);
+            backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+            box-shadow: 0 20px 50px rgba(0,0,0,0.42), 0 0 50px rgba(0,245,212,0.08), inset 0 1px 0 rgba(255,255,255,0.10);
+            transform-style: preserve-3d;
+            transition: transform 0.45s cubic-bezier(.2,.8,.2,1), box-shadow 0.45s ease;
+            overflow: hidden;
+            min-height: 220px;
+        }
+        .vcard:hover {
+            transform: perspective(1200px) rotateX(4deg) rotateY(-6deg) translateY(-6px);
+            box-shadow: 0 30px 70px rgba(0,0,0,0.50), 0 0 70px rgba(123,44,191,0.16), 0 0 40px rgba(0,245,212,0.10);
+        }
+        .vcard::after {
+            content:""; position:absolute; top:-40%; right:-10%; width:260px; height:260px; border-radius:50%;
+            background: radial-gradient(circle at 30% 30%, rgba(255,255,255,0.18), rgba(255,255,255,0.0) 65%);
+            pointer-events:none;
+        }
+        .vcard-top { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom: 28px; }
+        .vcard-brand { font-family:'Plus Jakarta Sans',sans-serif; font-weight:800; letter-spacing:0.16em; color:#F2F8FF; font-size:0.88rem; }
+        .vcard-chip { width:52px; height:40px; border-radius:10px; background: linear-gradient(135deg, #F6D77A, #B88A2B);
+            box-shadow: inset 0 1px 2px rgba(255,255,255,0.5), 0 4px 10px rgba(0,0,0,0.25); position:relative; }
+        .vcard-chip::before { content:""; position:absolute; inset:8px; border:1px solid rgba(95,60,10,0.35); border-radius:6px; }
+        .vcard-amount {
+            font-size: 2rem; font-weight: 800; line-height:1.1; margin: 8px 0 18px 0;
+            background: linear-gradient(135deg, #FFFFFF 0%, #00F5D4 45%, #7BDFFF 100%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+            font-family:'Plus Jakarta Sans',sans-serif;
+        }
+        .vcard-label { color:#9FB0C8; font-size:0.68rem; text-transform:uppercase; letter-spacing:0.16em; margin-bottom:4px; font-weight:700; }
+        .vcard-value { color:#F2F7FF; font-size:0.96rem; font-weight:600; font-family:'JetBrains Mono',monospace; }
+        .vcard-row { display:flex; justify-content:space-between; gap:18px; align-items:flex-end; flex-wrap:wrap; }
+        .vcard-badge {
+            display:inline-flex; align-items:center; gap:8px; padding:8px 12px; border-radius:999px;
+            background: rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); color:#EAF3FF;
+            font-size:0.76rem; font-weight:700; backdrop-filter: blur(10px);
+        }
+        .vcard-pill {
+            display:inline-flex; align-items:center; padding:7px 12px; border-radius:999px; font-size:0.72rem; font-weight:800;
+            letter-spacing:0.04em; border:1px solid transparent;
+        }
+        .pill-ok { color:#00F5D4; background:rgba(0,245,212,0.10); border-color:rgba(0,245,212,0.28); box-shadow:0 0 18px rgba(0,245,212,0.10); }
+        .pill-bad { color:#FF6B8A; background:rgba(255,42,95,0.10); border-color:rgba(255,42,95,0.28); box-shadow:0 0 18px rgba(255,42,95,0.10); }
+        .trust-track { width:100%; height:8px; background:rgba(255,255,255,0.10); border-radius:999px; overflow:hidden; margin-top:8px; }
+        .trust-fill { height:100%; border-radius:999px; background: linear-gradient(90deg, #FF2A5F 0%, #F5C451 45%, #00F5D4 100%); box-shadow:0 0 14px rgba(0,245,212,0.25); }
+        .vcard-meta-grid { display:grid; grid-template-columns: 1.2fr 1fr; gap:16px; margin-top: 14px; }
+        @media (max-width: 900px) { .vcard-meta-grid { grid-template-columns: 1fr; } .vcard-amount { font-size:1.7rem; } }
 
         /* Progress bar */
         div[data-testid="stProgress"] > div > div {
-            background: linear-gradient(90deg, #00F5D4, #D4AF37, #FF2A5F);
+            background: linear-gradient(90deg, #00F5D4, #3B82F6, #7B2CBF, #FF2A5F);
             box-shadow: 0 0 18px rgba(0,245,212,0.35);
         }
         div[data-testid="stProgress"] > div { background: rgba(255,255,255,0.08); border-radius: 999px; }
         </style>
-        """,
+        """ ,
         unsafe_allow_html=True,
     )
 
@@ -286,91 +439,125 @@ def _inject_luxury_css() -> None:
 def _render_hero_header() -> None:
     components.html(
         """
-        <!DOCTYPE html><html><head><meta charset="utf-8"/>
+        <html><head><meta charset="utf-8"/>
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
         <style>
-          html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:Inter,Arial,sans-serif;}
-          #wrap{position:relative;height:340px;border-radius:24px;overflow:hidden;
-            background:
-              radial-gradient(900px 400px at 20% 10%, rgba(0,245,212,0.16), transparent 55%),
-              radial-gradient(700px 350px at 80% 20%, rgba(212,175,55,0.14), transparent 55%),
-              linear-gradient(135deg, rgba(8,14,28,0.95), rgba(3,6,14,0.98));
-            border:1px solid rgba(255,255,255,0.12);
-            box-shadow:0 20px 60px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(0,245,212,0.06), 0 0 80px rgba(0,245,212,0.08);}
-          canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
-          .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:28px 34px;pointer-events:none;}
-          .glass-title{max-width:58%;padding:22px 26px;border-radius:20px;background:rgba(12,20,38,0.38);
-            border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
-            box-shadow:0 10px 40px rgba(0,0,0,0.35), 0 0 40px rgba(0,245,212,0.08);}
-          .kicker{color:#8FEFE3;font-size:12px;letter-spacing:0.28em;text-transform:uppercase;margin-bottom:10px;font-weight:700;}
-          .title{margin:0;color:#F5FAFF;font-size:34px;line-height:1.1;font-weight:800;letter-spacing:0.06em;text-shadow:0 0 30px rgba(0,245,212,0.18);}
-          .title span{color:#00F5D4;}
-          .sub{margin-top:12px;color:#B8C7DB;font-size:13px;line-height:1.7;max-width:760px;}
-          .status{align-self:flex-start;margin-top:10px;padding:14px 16px;border-radius:16px;background:rgba(8,16,30,0.42);
-            border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(14px);color:#DCE8F7;min-width:220px;box-shadow:0 10px 30px rgba(0,0,0,0.25);}
-          .status .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#00F5D4;box-shadow:0 0 14px #00F5D4;margin-right:8px;vertical-align:middle;}
-          .status .label{font-size:11px;color:#9FB1C8;letter-spacing:0.16em;text-transform:uppercase;}
-          .status .value{margin-top:8px;font-size:14px;font-weight:700;color:#F3F8FF;}
-          .status .meta{margin-top:8px;font-size:11px;color:#AFC0D6;line-height:1.7;}
-          @media (max-width:900px){#wrap{height:360px;}.overlay{flex-direction:column;align-items:flex-start;gap:14px;}.glass-title{max-width:100%;}.title{font-size:26px;}.status{align-self:stretch;min-width:unset;}}
-        </style></head>
-        <body>
-          <div id="wrap">
+        body{margin:0;background:transparent;overflow:hidden;font-family:'Plus Jakarta Sans','Inter',sans-serif;}
+        .wrap{position:relative;height:390px;border-radius:28px;overflow:hidden;
+          background:
+            radial-gradient(900px 420px at 72% 42%, rgba(0,245,212,0.16) 0%, rgba(123,44,191,0.10) 28%, rgba(8,14,28,0.0) 60%),
+            radial-gradient(circle at 75% 45%, rgba(35,58,110,0.55) 0%, rgba(8,14,28,0.94) 45%, rgba(2,4,10,1) 100%);
+          border:1px solid rgba(255,255,255,0.12);
+          box-shadow:0 24px 70px rgba(0,0,0,0.50), 0 0 80px rgba(0,245,212,0.10), 0 0 120px rgba(123,44,191,0.10);}
+        .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(0,245,212,0.055) 1px, transparent 1px),linear-gradient(90deg, rgba(123,44,191,0.05) 1px, transparent 1px);
+          background-size:46px 46px;mask-image:radial-gradient(circle at 72% 45%, black 0%, transparent 75%);opacity:0.75;}
+        .glow-a{position:absolute;width:420px;height:420px;right:14%;top:2%;border-radius:50%;background:radial-gradient(circle, rgba(0,245,212,0.22), rgba(0,245,212,0.0) 68%);filter:blur(10px);}
+        .glow-b{position:absolute;width:340px;height:340px;right:24%;top:28%;border-radius:50%;background:radial-gradient(circle, rgba(123,44,191,0.26), rgba(123,44,191,0.0) 70%);filter:blur(12px);}
+        .content{position:absolute;left:42px;top:50%;transform:translateY(-50%);z-index:6;max-width:48%;}
+        .eyebrow{color:#95A8C2;font-size:12px;letter-spacing:0.28em;text-transform:uppercase;margin-bottom:14px;font-weight:700;}
+        .title{font-family:'Plus Jakarta Sans','Inter',sans-serif;font-weight:800;font-size:46px;line-height:1.04;letter-spacing:-0.01em;margin:0;
+          background:linear-gradient(95deg,#F7FAFF 0%,#D7EEFF 28%,#00F5D4 58%,#A78BFA 100%);
+          -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+          filter:drop-shadow(0 0 22px rgba(0,245,212,0.16));}
+        .sub{margin-top:18px;color:#AAB8CD;font-size:14px;line-height:1.75;max-width:560px;font-family:'Inter',sans-serif;}
+        .pills{margin-top:24px;display:flex;gap:10px;flex-wrap:wrap;}
+        .pill{padding:9px 14px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
+          color:#E4EFFB;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.13);backdrop-filter:blur(12px);
+          box-shadow:0 0 18px rgba(0,245,212,0.08), inset 0 1px 0 rgba(255,255,255,0.10);}
+        .pill.live::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#00F5D4;margin-right:8px;vertical-align:middle;box-shadow:0 0 12px #00F5D4;}
+        canvas{position:absolute;inset:0;width:100%;height:100%;z-index:2;}
+        .float-card{position:absolute; right:40px; bottom:48px; width:290px; height:176px; z-index:7;border-radius:20px; padding:18px;
+          background:radial-gradient(240px 120px at 10% 0%, rgba(0,245,212,0.24), transparent 55%),radial-gradient(220px 140px at 100% 20%, rgba(123,44,191,0.35), transparent 55%),linear-gradient(135deg, rgba(24,36,62,0.78), rgba(10,16,30,0.84));
+          border:1px solid rgba(255,255,255,0.18);backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+          box-shadow:0 24px 55px rgba(0,0,0,0.45), 0 0 45px rgba(0,245,212,0.10), 0 0 55px rgba(123,44,191,0.14), inset 0 1px 0 rgba(255,255,255,0.16);
+          transform-style:preserve-3d; transition:transform 0.18s ease-out; will-change:transform; overflow:hidden;}
+        .float-card::after{content:"";position:absolute;top:-30%;right:-10%;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle at 30% 30%, rgba(255,255,255,0.20), rgba(255,255,255,0.0) 68%);pointer-events:none;}
+        .fc-top{display:flex;justify-content:space-between;align-items:flex-start;}
+        .fc-brand{font-size:10px;letter-spacing:0.18em;color:#EAF4FF;font-weight:800;}
+        .fc-chip{width:42px;height:32px;border-radius:8px;background:linear-gradient(135deg,#F6D77A,#B88A2B);box-shadow:inset 0 1px 2px rgba(255,255,255,0.55);}
+        .fc-label{margin-top:26px;color:#A9B9CF;font-size:9px;letter-spacing:0.16em;text-transform:uppercase;font-weight:700;}
+        .fc-amt{margin-top:6px;font-size:28px;font-weight:800;letter-spacing:-0.01em;background:linear-gradient(135deg,#FFFFFF,#00F5D4 55%,#C4B5FD);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+        .fc-row{display:flex;justify-content:space-between;align-items:flex-end;margin-top:18px;gap:10px;}
+        .fc-mini{font-family:'JetBrains Mono',monospace;font-size:10px;color:#DCE8F8;}
+        .fc-pill{padding:6px 9px;border-radius:999px;font-size:9px;font-weight:800;color:#00F5D4;background:rgba(0,245,212,0.10);border:1px solid rgba(0,245,212,0.28);box-shadow:0 0 16px rgba(0,245,212,0.10);}
+        .badge{position:absolute;left:42px;bottom:24px;z-index:6;padding:10px 14px;border-radius:14px;background:rgba(10,18,34,0.55);border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(12px);color:#CFE0F5;font-size:11px;letter-spacing:0.08em;font-family:'Plus Jakarta Sans','Inter',sans-serif;}
+        .badge span{color:#00F5D4;} .badge .meta{margin-top:4px;color:#8FA3BA;font-family:'Inter',sans-serif;letter-spacing:0.02em;}
+        @media (max-width: 980px){.content{max-width:62%;left:24px;}.title{font-size:32px;}.float-card{width:240px;height:160px;right:18px;bottom:58px;}.fc-amt{font-size:24px;}}
+        @media (max-width: 720px){.float-card{display:none;}.content{max-width:82%;}}
+        </style></head><body>
+          <div class="wrap" id="wrap">
+            <div class="grid"></div><div class="glow-a"></div><div class="glow-b"></div>
             <canvas id="c"></canvas>
-            <div class="overlay">
-              <div class="glass-title">
-                <div class="kicker">Sentinel Command Console</div>
-                <h1 class="title">SENTINEL AI <span>//</span> REAL-TIME FRAUD INTELLIGENCE</h1>
-                <div class="sub">Adaptive risk orchestration across transactions, devices, and fraud rings. Real-time scoring, analyst oversight, and tenant-aware controls in a unified glass command surface.</div>
-              </div>
-              <div class="status">
-                <div class="label"><span class="dot"></span>Live Mesh Status</div>
-                <div class="value">3D Threat Graph Active</div>
-                <div class="meta">Streaming signals • Entity linkage • Low-latency decisions</div>
-              </div>
+            <div class="content">
+              <div class="eyebrow">Fintech-grade decision intelligence</div>
+              <h1 class="title">SENTINEL AI //<br>REAL-TIME FRAUD<br>INTELLIGENCE</h1>
+              <div class="sub">Enterprise hybrid defense combining deterministic rules, ONNX machine learning, and real-time velocity signals for instant, auditable risk decisions.</div>
+              <div class="pills"><div class="pill live">Live Scoring</div><div class="pill">Rules + ONNX</div><div class="pill">Tenant Isolated</div><div class="pill">Audit Ready</div></div>
             </div>
+            <div class="float-card" id="floatCard">
+              <div class="fc-top"><div class="fc-brand">SENTINEL // VIRTUAL</div><div class="fc-chip"></div></div>
+              <div class="fc-label">Protected Volume</div><div class="fc-amt">$24,890.00</div>
+              <div class="fc-row"><div><div class="fc-label" style="margin-top:0;">Cardholder</div><div class="fc-mini">USR_100245</div></div><div class="fc-pill">LOW RISK</div></div>
+            </div>
+            <div class="badge"><span>●</span> THREAT SURFACE MONITORING <div class="meta">Streaming signals • Entity linkage • Low-latency decisions</div></div>
           </div>
         <script>
         (function(){
-          const canvas=document.getElementById('c'); const wrap=document.getElementById('wrap'); const ctx=canvas.getContext('2d');
+          const canvas=document.getElementById('c'); const wrap=document.getElementById('wrap'); const card=document.getElementById('floatCard');
+          const ctx=canvas.getContext('2d');
           let w=0,h=0,dpr=Math.min(window.devicePixelRatio||1,2),t=0,mx=0,my=0,tx=0,ty=0;
           function resize(){const r=wrap.getBoundingClientRect(); w=Math.floor(r.width); h=Math.floor(r.height);
             canvas.width=Math.floor(w*dpr); canvas.height=Math.floor(h*dpr); canvas.style.width=w+'px'; canvas.style.height=h+'px'; ctx.setTransform(dpr,0,0,dpr,0,0);}
           window.addEventListener('resize',resize); resize();
-          wrap.addEventListener('mousemove',(e)=>{const r=wrap.getBoundingClientRect(); tx=((e.clientX-r.left)/r.width-0.5)*2; ty=((e.clientY-r.top)/r.height-0.5)*2;});
-          wrap.addEventListener('mouseleave',()=>{tx=0;ty=0;});
-          const N=90, pts=[];
-          for(let i=0;i<N;i++){const u=Math.random(),v=Math.random(),theta=2*Math.PI*u,phi=Math.acos(2*v-1),r=105+Math.random()*28;
-            pts.push({x:r*Math.sin(phi)*Math.cos(theta), y:r*Math.sin(phi)*Math.sin(theta), z:r*Math.cos(phi), p:Math.random()*Math.PI*2, s:0.6+Math.random()*1.6, kind:Math.random()<0.18?'risk':(Math.random()<0.5?'safe':'gold')});}
+          wrap.addEventListener('mousemove',(e)=>{const r=wrap.getBoundingClientRect(); tx=((e.clientX-r.left)/r.width-0.5)*2; ty=((e.clientY-r.top)/r.height-0.5)*2;
+            const cxm=(e.clientX-r.left)/r.width-0.5; const cym=(e.clientY-r.top)/r.height-0.5;
+            card.style.transform=`perspective(1200px) rotateY(${cxm*14}deg) rotateX(${-cym*10}deg) translateY(-4px)`;});
+          wrap.addEventListener('mouseleave',()=>{tx=0;ty=0; card.style.transform='perspective(1200px) rotateY(-8deg) rotateX(6deg) translateY(0px)';});
+          card.style.transform='perspective(1200px) rotateY(-8deg) rotateX(6deg) translateY(0px)';
+          const N=120, pts=[];
+          for(let i=0;i<N;i++){const u=Math.random(),v=Math.random(),theta=2*Math.PI*u,phi=Math.acos(2*v-1),r=118+Math.random()*18;
+            pts.push({x:r*Math.sin(phi)*Math.cos(theta), y:r*Math.sin(phi)*Math.sin(theta), z:r*Math.cos(phi), p:Math.random()*Math.PI*2, s:0.5+Math.random()*1.4, kind:Math.random()<0.16?'risk':(Math.random()<0.72?'safe':'violet')});}
+          const arcs=[]; for(let i=0;i<7;i++){arcs.push({a:Math.random()*Math.PI*2,b:Math.random()*Math.PI*2,phase:Math.random()*Math.PI*2,life:Math.random()});}
           function rotY(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x*ca+p.z*sa,y:p.y,z:-p.x*sa+p.z*ca};}
           function rotX(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x,y:p.y*ca-p.z*sa,z:p.y*sa+p.z*ca};}
-          function project(p,cx,cy,fov){const z=p.z+340,s=fov/z; return {x:cx+p.x*s,y:cy+p.y*s,s:s,z:z,qz:p.z};}
-          function drawShield(cx,cy,scale,alpha){ctx.save();ctx.translate(cx,cy);ctx.scale(scale,scale);ctx.beginPath();
-            ctx.moveTo(0,-110);ctx.lineTo(78,-72);ctx.lineTo(78,10);ctx.quadraticCurveTo(70,72,0,118);ctx.quadraticCurveTo(-70,72,-78,10);ctx.lineTo(-78,-72);ctx.closePath();
-            const grad=ctx.createLinearGradient(0,-120,0,120); grad.addColorStop(0,'rgba(0,245,212,'+(0.22*alpha)+')'); grad.addColorStop(0.5,'rgba(120,180,255,'+(0.08*alpha)+')'); grad.addColorStop(1,'rgba(212,175,55,'+(0.18*alpha)+')');
-            ctx.fillStyle=grad; ctx.fill(); ctx.strokeStyle='rgba(0,245,212,'+(0.55*alpha)+')'; ctx.lineWidth=2; ctx.shadowColor='rgba(0,245,212,0.8)'; ctx.shadowBlur=18; ctx.stroke();
-            ctx.shadowBlur=0; ctx.strokeStyle='rgba(255,255,255,'+(0.18*alpha)+')'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(0,-86);ctx.lineTo(58,-56);ctx.lineTo(58,10);ctx.quadraticCurveTo(52,58,0,92);ctx.quadraticCurveTo(-52,58,-58,10);ctx.lineTo(-58,-56);ctx.closePath(); ctx.stroke();
-            ctx.strokeStyle='rgba(240,250,255,'+(0.75*alpha)+')'; ctx.lineWidth=2.2; ctx.beginPath(); if(ctx.roundRect){ctx.roundRect(-20,-5,40,34,8);} else {ctx.rect(-20,-5,40,34);} ctx.stroke();
-            ctx.beginPath(); ctx.arc(0,-10,14,Math.PI,0); ctx.stroke(); ctx.beginPath(); ctx.arc(0,12,2.8,0,Math.PI*2); ctx.fillStyle='rgba(0,245,212,'+(0.9*alpha)+')'; ctx.fill(); ctx.restore();}
-          function frame(){t+=0.008; mx+=(tx-mx)*0.04; my+=(ty-my)*0.04; ctx.clearRect(0,0,w,h);
-            const cx=w*0.70, cy=h*0.52, fov=520;
-            const g=ctx.createRadialGradient(cx,cy,10,cx,cy,280); g.addColorStop(0,'rgba(0,245,212,0.10)'); g.addColorStop(0.45,'rgba(64,120,255,0.05)'); g.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
-            for(let r=0;r<3;r++){const rad=130+r*28; ctx.beginPath(); ctx.ellipse(cx,cy+20,rad*1.15,rad*0.42,-0.25+mx*0.08,0,Math.PI*2); ctx.strokeStyle=r===1?'rgba(212,175,55,0.18)':'rgba(0,245,212,0.14)'; ctx.lineWidth=1; ctx.stroke();}
-            const projected=[]; const ry=t*0.55+mx*0.8, rx=-0.35+my*0.5;
-            for(const p of pts){let q=rotY(p,ry); q=rotX(q,rx); const pr=project(q,cx,cy,fov); projected.push({...p,...pr,qz:q.z});}
+          function project(p,cx,cy,fov){const z=p.z+360,s=fov/z; return {x:cx+p.x*s,y:cy+p.y*s,s:s,z:z,qz:p.z};}
+          function pointOnSphere(lat,lon,r){return {x:r*Math.cos(lat)*Math.cos(lon), y:r*Math.sin(lat), z:r*Math.cos(lat)*Math.sin(lon)};}
+          function drawArc(cx,cy,fov,arc){
+            const p1=pointOnSphere(Math.sin(arc.a)*0.9, arc.a, 128);
+            const p2=pointOnSphere(Math.cos(arc.b)*0.9, arc.b+1.2, 128);
+            const mid={x:(p1.x+p2.x)/2,y:(p1.y+p2.y)/2,z:(p1.z+p2.z)/2}; const mlen=Math.sqrt(mid.x*mid.x+mid.y*mid.y+mid.z*mid.z)||1;
+            const ctrl={x:mid.x/mlen*170,y:mid.y/mlen*170,z:mid.z/mlen*170}; let prev=null;
+            for(let i=0;i<=42;i++){const tt=i/42,omt=1-tt; let p={x:omt*omt*p1.x+2*omt*tt*ctrl.x+tt*tt*p2.x,y:omt*omt*p1.y+2*omt*tt*ctrl.y+tt*tt*p2.y,z:omt*omt*p1.z+2*omt*tt*ctrl.z+tt*tt*p2.z};
+              p=rotX(rotY(p,t*0.35+mx*0.8), -0.35+my*0.5); const pr=project(p,cx,cy,fov);
+              if(prev){const pulse=(Math.sin(t*2.2+arc.phase+tt*6)+1)/2; const alpha=(0.04+0.22*pulse)*(tt>arc.life-0.2&&tt<arc.life+0.2?1.8:0.45);
+                ctx.beginPath(); ctx.moveTo(prev.x,prev.y); ctx.lineTo(pr.x,pr.y); ctx.strokeStyle=i%2===0?`rgba(0,245,212,${alpha})`:`rgba(123,44,191,${alpha*0.9})`; ctx.lineWidth=1.2; ctx.stroke();}
+              prev=pr;}
+            arc.life+=0.0035; if(arc.life>1.2){arc.life=0; arc.a=Math.random()*Math.PI*2; arc.b=Math.random()*Math.PI*2;}
+          }
+          function frame(){t+=0.0085; mx+=(tx-mx)*0.05; my+=(ty-my)*0.05; ctx.clearRect(0,0,w,h);
+            const cx=w*0.70, cy=h*0.52, fov=560;
+            const g=ctx.createRadialGradient(cx,cy,10,cx,cy,320); g.addColorStop(0,'rgba(0,245,212,0.14)'); g.addColorStop(0.35,'rgba(123,44,191,0.10)'); g.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+            for(let r=0;r<3;r++){const rad=150+r*26; ctx.beginPath(); ctx.ellipse(cx,cy+18,rad*1.12,rad*0.42,-0.22+mx*0.08,0,Math.PI*2); ctx.strokeStyle=r===1?'rgba(123,44,191,0.22)':'rgba(0,245,212,0.16)'; ctx.lineWidth=1; ctx.stroke();}
+            const ry=t*0.42+mx*0.9, rx=-0.38+my*0.55;
+            for(let lat=-60; lat<=60; lat+=30){ctx.beginPath(); for(let lon=0; lon<=360; lon+=6){let p=pointOnSphere(lat*Math.PI/180, lon*Math.PI/180, 128); p=rotX(rotY(p,ry),rx); const pr=project(p,cx,cy,fov); if(lon===0) ctx.moveTo(pr.x,pr.y); else ctx.lineTo(pr.x,pr.y);} ctx.strokeStyle='rgba(0,245,212,0.11)'; ctx.lineWidth=1; ctx.stroke();}
+            for(let lon=0; lon<360; lon+=30){ctx.beginPath(); for(let lat=-90; lat<=90; lat+=6){let p=pointOnSphere(lat*Math.PI/180, lon*Math.PI/180, 128); p=rotX(rotY(p,ry),rx); const pr=project(p,cx,cy,fov); if(lat===-90) ctx.moveTo(pr.x,pr.y); else ctx.lineTo(pr.x,pr.y);} ctx.strokeStyle=(lon%60===0)?'rgba(123,44,191,0.16)':'rgba(0,245,212,0.08)'; ctx.lineWidth=1; ctx.stroke();}
+            for(const arc of arcs){ drawArc(cx,cy,fov,arc); }
+            const projected=[]; for(const p of pts){let q=rotY(p,ry); q=rotX(q,rx); const pr=project(q,cx,cy,fov); projected.push({...p,...pr,qz:q.z});}
             projected.sort((a,b)=>a.z-b.z);
-            for(let i=0;i<projected.length;i++){const a=projected[i]; for(let j=i+1;j<projected.length;j++){const b=projected[j]; const dx=a.x-b.x,dy=a.y-b.y,d=Math.sqrt(dx*dx+dy*dy); if(d<72){const alpha=(1-d/72)*0.22*(0.35+(a.s/620)); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=(a.kind==='risk'||b.kind==='risk')?`rgba(255,42,95,${alpha})`:`rgba(0,245,212,${alpha})`; ctx.lineWidth=1; ctx.stroke();}}}
-            for(const p of projected){const pulse=0.6+0.4*Math.sin(t*2+p.p); const r=(1.2+p.s*0.8)*p.s*0.55; let color='0,245,212'; if(p.kind==='risk') color='255,42,95'; if(p.kind==='gold') color='212,175,55'; const alpha=0.35+0.55*((p.qz+140)/280);
-              ctx.beginPath(); ctx.arc(p.x,p.y,r+2.5*pulse,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.10*alpha})`; ctx.fill();
-              ctx.beginPath(); ctx.arc(p.x,p.y,r,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.85*alpha})`; ctx.fill();}
-            drawShield(cx,cy,1.0+Math.sin(t*0.8)*0.01,1);
-            for(let i=0;i<10;i++){const px=(w*0.08)+((i*37)%(w*0.35))+Math.sin(t*0.8+i)*18; const py=(h*0.18)+((i*53)%(h*0.68))+Math.cos(t*0.6+i)*10; ctx.beginPath(); ctx.arc(px,py,1.6,0,Math.PI*2); ctx.fillStyle=i%3===0?'rgba(255,42,95,0.55)':'rgba(0,245,212,0.45)'; ctx.fill(); ctx.beginPath(); ctx.moveTo(px-30,py); ctx.lineTo(px,py); ctx.strokeStyle=i%3===0?'rgba(255,42,95,0.10)':'rgba(0,245,212,0.10)'; ctx.stroke();}
+            for(let i=0;i<projected.length;i++){const a=projected[i]; for(let j=i+1;j<projected.length;j++){const b=projected[j]; const dx=a.x-b.x,dy=a.y-b.y,d=Math.sqrt(dx*dx+dy*dy); if(d<58){const alpha=(1-d/58)*0.20*(0.35+(a.s/700)); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=(a.kind==='risk'||b.kind==='risk')?`rgba(255,42,95,${alpha})`:(a.kind==='violet'||b.kind==='violet')?`rgba(123,44,191,${alpha})`:`rgba(0,245,212,${alpha})`; ctx.lineWidth=1; ctx.stroke();}}}
+            for(const p of projected){const pulse=0.6+0.4*Math.sin(t*2.2+p.p); const rr=(1.0+p.s*0.75)*p.s*0.55; let color='0,245,212'; if(p.kind==='risk') color='255,42,95'; if(p.kind==='violet') color='167,139,250';
+              const alpha=0.35+0.55*((p.qz+150)/300); ctx.beginPath(); ctx.arc(p.x,p.y,rr+2.8*pulse,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.10*alpha})`; ctx.fill(); ctx.beginPath(); ctx.arc(p.x,p.y,rr,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.88*alpha})`; ctx.fill();}
+            ctx.beginPath(); ctx.arc(cx,cy,132,0,Math.PI*2); ctx.strokeStyle='rgba(0,245,212,0.10)'; ctx.lineWidth=8; ctx.stroke();
+            ctx.beginPath(); ctx.arc(cx,cy,132,0,Math.PI*2); ctx.strokeStyle='rgba(123,44,191,0.10)'; ctx.lineWidth=2; ctx.stroke();
             requestAnimationFrame(frame);
           }
           frame();
         })();
         </script></body></html>
         """,
-        height=360,
+        height=400,
     )
 
 
@@ -476,8 +663,8 @@ def _render_risk_gauge(probability: float, risk_level: str) -> None:
         go.Indicator(
             mode="gauge+number",
             value=value,
-            number={"suffix": "%", "font": {"size": 42, "color": "#F4FAFF", "family": "Orbitron"}},
-            title={"text": "Fraud Risk Gauge", "font": {"size": 16, "color": "#B9C9DD"}},
+            number={"suffix": "%", "font": {"size": 42, "color": "#F4FAFF", "family": "Plus Jakarta Sans"}},
+            title={"text": "Fraud Risk Gauge", "font": {"size": 15, "color": "#B9C9DD", "family": "Plus Jakarta Sans"}},
             gauge={
                 "axis": {"range": [0, 100], "tickcolor": "#7F93AA", "tickfont": {"color": "#93A7BE"}},
                 "bar": {"color": color, "thickness": 0.28},
@@ -489,22 +676,37 @@ def _render_risk_gauge(probability: float, risk_level: str) -> None:
                     {"range": [60, 85], "color": "rgba(255,107,107,0.10)"},
                     {"range": [85, 100], "color": "rgba(255,42,95,0.14)"},
                 ],
-                "threshold": {
-                    "line": {"color": "#D4AF37", "width": 3},
-                    "thickness": 0.8,
-                    "value": value,
-                },
+                "threshold": {"line": {"color": "#7B2CBF", "width": 3}, "thickness": 0.8, "value": value},
             },
         )
     )
-    fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=20, r=20, t=45, b=10),
-        height=290,
-        font={"color": "#DCE8F7", "family": "Inter"},
-    )
+    fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=20, r=20, t=45, b=10), height=300, font={"color": "#DCE8F7", "family": "Plus Jakarta Sans"})
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
+def _top_reason_drivers(reasons: list[str], top_n: int = 5) -> pd.DataFrame:
+    rows: list[dict[str, Any]] = []
+    for reason in reasons[:top_n]:
+        text = str(reason)
+        feature = "Risk Signal"
+        impact = 0.05
+        low = text.lower()
+        if "rule_hard_block" in low:
+            feature, impact = "Rule Hard Block", 1.00
+        elif "ip_country_mismatch" in low:
+            feature, impact = "IP Country Mismatch", 0.85
+        elif "device_trust" in low:
+            feature, impact = "Low Device Trust", 0.75
+        elif "distance" in low or "home" in low:
+            feature, impact = "Distance From Home", 0.70
+        elif "amount" in low:
+            feature, impact = "Transaction Amount", 0.65
+        elif "velocity" in low:
+            feature, impact = "Velocity Spike", 0.60
+        elif "merchant" in low or "crypto" in low:
+            feature, impact = "Merchant Risk", 0.55
+        rows.append({"Feature": feature, "Impact Score": float(impact), "Reason": text})
+    return pd.DataFrame(rows)
 
 
 def _render_shap_chart(reason_df: pd.DataFrame) -> None:
@@ -516,109 +718,139 @@ def _render_shap_chart(reason_df: pd.DataFrame) -> None:
     colors = ["#FF2A5F" if v >= 0 else "#00F5D4" for v in plot_df["Impact Score"]]
     fig = go.Figure(
         go.Bar(
-            x=plot_df["Impact Score"],
-            y=plot_df["Feature"],
-            orientation="h",
-            marker=dict(
-                color=colors,
-                line=dict(color="rgba(255,255,255,0.18)", width=1),
-            ),
-            text=[f"{v:+.4f}" for v in plot_df["Impact Score"]],
-            textposition="outside",
-            textfont=dict(color="#EAF2FF", size=12),
+            x=plot_df["Impact Score"], y=plot_df["Feature"], orientation="h",
+            marker=dict(color=colors, line=dict(color="rgba(255,255,255,0.18)", width=1)),
+            text=[f"{v:+.4f}" for v in plot_df["Impact Score"]], textposition="outside",
+            textfont=dict(color="#EAF2FF", size=12, family="JetBrains Mono"),
             hovertemplate="<b>%{y}</b><br>Impact: %{x:.6f}<extra></extra>",
         )
     )
     fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=10, r=20, t=10, b=10),
-        height=320,
-        xaxis=dict(
-            title="Impact Score",
-            gridcolor="rgba(255,255,255,0.08)",
-            zerolinecolor="rgba(255,255,255,0.25)",
-            color="#B8C8DC",
-        ),
-        yaxis=dict(color="#DCE8F7"),
-        font={"color": "#DCE8F7", "family": "Inter"},
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=10, r=20, t=10, b=10), height=320,
+        xaxis=dict(title="Impact Score", gridcolor="rgba(255,255,255,0.08)", zerolinecolor="rgba(255,255,255,0.25)", color="#B8C8DC"),
+        yaxis=dict(color="#DCE8F7"), font={"color": "#DCE8F7", "family": "Plus Jakarta Sans"},
     )
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
 
-def _render_result(result: dict, tenant: Any) -> None:
-    risk = result["risk_level"]
-    color = _risk_color(risk)
-    prob_pct = result["fraud_probability"] * 100
-    glow = "rgba(0,245,212,0.28)" if risk == "LOW" else "rgba(255,42,95,0.30)"
-
-    st.subheader("Prediction")
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Fraud Probability", f"{prob_pct:.2f}%")
-    m2.metric("ONNX/Decision Latency", f"{result['latency_ms']:.2f} ms")
-    m3.metric("Decision", "FRAUD" if result["is_fraud"] else "LEGIT")
-    m4.metric("Decision Source", str(result.get("decision_source", "ML_ONNX")))
-
-    tenant_threshold = (
-        tenant.custom_threshold if tenant.custom_threshold is not None else "model default"
-    )
-    threshold_line = (
-        "threshold=" + f"{result['threshold_used']:.3f}"
-        + " | tenant_threshold=" + str(tenant_threshold)
-    )
-    badge_style = (
-        f"color:{color};background:rgba(255,255,255,0.04);border:1px solid {color};"
-        f"box-shadow:0 0 20px {glow}, inset 0 0 12px rgba(255,255,255,0.03);"
-    )
+def _render_virtual_transaction_card(payload: dict[str, Any], result: dict[str, Any] | None = None) -> None:
+    amount = float(payload.get("amount", 0.0))
+    user_id = str(payload.get("user_id", "N/A"))
+    card_type = str(payload.get("card_type", "unknown")).replace("_", " ").title()
+    merchant = str(payload.get("merchant_category", "unknown")).replace("_", " ").title()
+    device_trust = float(payload.get("device_trust_score", 0.0))
+    device_pct = int(max(0.0, min(1.0, device_trust)) * 100)
+    ip_match = int(payload.get("ip_country_match", 0)) == 1
+    ip_label = "IP MATCH VERIFIED" if ip_match else "IP MISMATCH ALERT"
+    ip_class = "pill-ok" if ip_match else "pill-bad"
+    decision = str((result or {}).get("decision", "PENDING"))
+    risk = str((result or {}).get("risk_level", "STANDBY"))
+    risk_color = _risk_color(risk) if result else "#00F5D4"
     st.markdown(
         f"""
-        <div class="sentinel-glass-card">
-          <div class="sentinel-kicker">Risk Tier</div>
-          <div class="sentinel-risk-badge" style="{badge_style}">{risk}</div>
-          <div class="sentinel-subtle" style="margin-top:0.75rem;">{threshold_line}</div>
-        </div>
+        <div class="vcard-wrap"><div class="vcard">
+          <div class="vcard-top">
+            <div><div class="vcard-brand">SENTINEL // VIRTUAL CARD</div><div style="margin-top:10px;"><span class="vcard-badge">Merchant • {merchant}</span></div></div>
+            <div class="vcard-chip"></div>
+          </div>
+          <div class="vcard-label">Transaction Amount</div>
+          <div class="vcard-amount">${amount:,.2f}</div>
+          <div class="vcard-meta-grid">
+            <div><div class="vcard-row">
+              <div><div class="vcard-label">User ID</div><div class="vcard-value">{user_id}</div></div>
+              <div><div class="vcard-label">Card Type</div><div class="vcard-value">{card_type}</div></div>
+            </div></div>
+            <div><div class="vcard-label">IP Status</div><div style="margin-top:6px;"><span class="vcard-pill {ip_class}">{ip_label}</span></div></div>
+          </div>
+          <div style="margin-top:16px;">
+            <div style="display:flex; justify-content:space-between; gap:10px; align-items:center;">
+              <div class="vcard-label" style="margin:0;">Device Trust</div>
+              <div style="color:#DCE8F8; font-size:0.78rem; font-family:'JetBrains Mono',monospace;">{device_pct}%</div>
+            </div>
+            <div class="trust-track"><div class="trust-fill" style="width:{device_pct}%;"></div></div>
+          </div>
+          <div style="margin-top:14px; display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+            <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Decision: <span style="color:{risk_color}; font-weight:700;">{decision}</span></div>
+            <div class="sentinel-subtle" style="font-family:'JetBrains Mono',monospace;">Risk: <span style="color:{risk_color}; font-weight:700;">{risk}</span></div>
+          </div>
+        </div></div>
         """,
         unsafe_allow_html=True,
     )
 
-    _render_risk_gauge(result["fraud_probability"], risk)
-    st.progress(min(max(result["fraud_probability"], 0.0), 1.0))
+
+def _render_result(result: dict[str, Any], tenant: Any) -> None:
+    risk_level = str(result.get("risk_level", "MEDIUM")).upper()
+    color = _risk_color(risk_level)
+    reasons = result.get("reasons") or []
+    if not isinstance(reasons, list):
+        reasons = [str(reasons)]
+    fraud_prob = float(result.get("fraud_probability", 0.0))
+    banner_class = "risk-banner-low" if risk_level == "LOW" else ("risk-banner-critical" if risk_level == "CRITICAL" else "risk-banner-medium")
+
+    st.subheader("Prediction")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Decision", str(result.get("decision", "N/A")))
+    k2.metric("Risk Level", risk_level)
+    k3.metric("Fraud Probability", f"{fraud_prob:.2%}")
+    k4.metric("Latency (ms)", f"{float(result.get('latency_ms', 0.0)):.2f}")
+
+    st.markdown(
+        f"""
+        <div class="sentinel-glass-card {banner_class}" style="border-color:{color}55;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;">
+            <div>
+              <div class="sentinel-kicker">Decision Output</div>
+              <div style="font-size:1.05rem; color:#EAF2FF; margin-top:0.2rem;">Hybrid rule + ML inference verdict</div>
+              <div class="sentinel-risk-badge" style="color:{color}; border:1px solid {color}88; background:{color}14; box-shadow:0 0 24px {color}33;">{risk_level}</div>
+              <div class="sentinel-subtle" style="margin-top:10px;">{', '.join(str(r) for r in reasons) if reasons else 'No active risk reasons returned.'}</div>
+            </div>
+            <div style="text-align:right;">
+              <div class="sentinel-kicker">Fraud Probability</div>
+              <div style="font-size:2rem; font-weight:800; color:#F6FAFF; font-family:'Plus Jakarta Sans',sans-serif;">{fraud_prob:.2%}</div>
+              <div class="sentinel-subtle">Latency: {float(result.get("latency_ms", 0.0)):.2f} ms</div>
+              <div class="sentinel-subtle">Source: {str(result.get("decision_source", "N/A"))}</div>
+              <div class="sentinel-subtle">Threshold: {float(result.get('threshold_used', 0.0)):.3f} | Tenant: {tenant.custom_threshold if tenant.custom_threshold is not None else 'model default'}</div>
+            </div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.progress(min(max(fraud_prob, 0.0), 1.0))
+    if bool(result.get("is_fraud")):
+        st.error(f"Flag reason: {', '.join(str(r) for r in reasons) if reasons else 'N/A'}")
+    else:
+        st.success("No fraud signal triggered by the current rule/model stack.")
 
     st.markdown("#### User Velocity Context")
-    v = result["velocity_context"]
+    v = result.get("velocity_context", {}) if isinstance(result, dict) else {}
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Tx Count (1h)", f"{v['tx_count_1h']:.0f}")
-    c2.metric("Tx Count (24h)", f"{v['tx_count_24h']:.0f}")
-    c3.metric("Seconds Since Last Tx", f"{v['seconds_since_last_tx']:.0f}")
-    c4.metric("Amount / User Avg Ratio", f"{v['amount_to_user_avg_ratio']:.2f}x")
+    c1.metric("10m Txn Count", str(v.get("txn_count_10m", 0)))
+    c2.metric("1h Txn Count", str(v.get("txn_count_1h", 0)))
+    c3.metric("10m Spend (USD)", f"{float(v.get('amount_sum_10m', 0.0)):.2f}")
+    c4.metric("1h Spend (USD)", f"{float(v.get('amount_sum_1h', 0.0)):.2f}")
 
-    st.markdown("#### Top 3 SHAP Fraud Risk Reasons")
-    reasons = result.get("top_risk_reasons", [])
-    if reasons:
-        rows = []
-        for r in reasons:
-            if isinstance(r, dict):
-                feature = r.get("feature", "")
-                impact = float(r.get("impact_score", 0.0))
-                reason = r.get("reason", "")
-            else:
-                feature = getattr(r, "feature", "")
-                impact = float(getattr(r, "impact_score", 0.0))
-                reason = getattr(r, "reason", "")
-            rows.append({"Feature": feature, "Impact Score": impact, "Reason": reason})
-        reason_df = pd.DataFrame(rows)
-        _render_shap_chart(reason_df)
-        for _, row in reason_df.iterrows():
+    top_drivers = _top_reason_drivers(reasons)
+    left, right = st.columns([1.05, 1.0])
+    with left:
+        _render_risk_gauge(fraud_prob, risk_level)
+    with right:
+        st.markdown('<div class="sentinel-glass-card" style="padding:0.6rem 0.8rem 0.2rem 0.8rem;">', unsafe_allow_html=True)
+        _render_shap_chart(top_drivers)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    if not top_drivers.empty:
+        for _, row in top_drivers.iterrows():
             impact = float(row["Impact Score"])
             chip_color = "#FF2A5F" if impact >= 0 else "#00F5D4"
             st.markdown(
                 f"<div class='sentinel-subtle' style='margin:0.25rem 0;'>"
                 f"<span style='color:{chip_color};font-weight:700;'>{row['Feature']}</span> "
-                f"(<code style='color:{chip_color};'>+{impact:.4f}</code>): {row['Reason']}</div>",
+                f"(<code style='color:{chip_color};font-family:JetBrains Mono,monospace;'>{impact:+.4f}</code>): {row['Reason']}</div>",
                 unsafe_allow_html=True,
             )
-    else:
-        st.info("No positive risk contributors were returned for this transaction.")
+    st.caption("SHAP panel shows top rule/model reason drivers from the live scoring response (reason-derived).")
 
 
 def _load_flagged_transactions(limit: int = 200) -> list[dict[str, Any]]:
@@ -713,24 +945,23 @@ def _tab_scorer(predictor: FraudPredictor, feature_store: OnlineFeatureStore, te
 
     left, right = st.columns([0.95, 1.05], gap="large")
     with left:
-        st.subheader("Input Preview")
-        st.json(
-            {
-                "tenant_id": tenant.tenant_id,
-                "plan": tenant.plan,
-                "tenant_threshold": tenant.custom_threshold,
-                "user_id": st.session_state["user_id"],
-                "amount": float(st.session_state["amount"]),
-                "merchant_category": st.session_state["merchant_category"],
-                "card_type": st.session_state["card_type"],
-                "device_trust_score": float(st.session_state["device_trust_score"]),
-                "ip_country_match": int(st.session_state["ip_country_match"]),
-                "distance_from_home_km": float(st.session_state["distance_from_home_km"]),
-            }
-        )
-        st.caption(
-            "Tip: score the same user multiple times to see velocity features update per tenant."
-        )
+        st.subheader("Virtual Transaction Card")
+        payload = {
+            "tenant_id": tenant.tenant_id,
+            "plan": tenant.plan,
+            "tenant_threshold": tenant.custom_threshold,
+            "user_id": st.session_state["user_id"],
+            "amount": float(st.session_state["amount"]),
+            "merchant_category": st.session_state["merchant_category"],
+            "card_type": st.session_state["card_type"],
+            "device_trust_score": float(st.session_state["device_trust_score"]),
+            "ip_country_match": int(st.session_state["ip_country_match"]),
+            "distance_from_home_km": float(st.session_state["distance_from_home_km"]),
+        }
+        _render_virtual_transaction_card(payload, st.session_state.get("last_result"))
+        with st.expander("Raw JSON Payload"):
+            st.json(payload)
+        st.caption("Tip: score the same user multiple times to see velocity features update per tenant.")
 
     if score_clicked:
         try:
