@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -22,12 +23,14 @@ class OnlineFeatureStore:
     features used during training (excluding the current transaction).
     """
 
+    MAX_MEMORY_KEYS = 10_000
+
     def __init__(self, config: RedisConfig) -> None:
         self.config = config
         self.ttl_seconds = int(config.ttl_seconds)
         self._redis: Any = None
         self._redis_connected = False
-        self._memory: dict[str, dict[str, Any]] = {}
+        self._memory: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
     async def connect(self) -> None:
         """Connect to Redis; fall back to in-memory storage on failure."""
@@ -163,10 +166,20 @@ class OnlineFeatureStore:
         self, tenant_id: str, user_id: str, ts: float, amount: float
     ) -> dict[str, float]:
         state_key = f"{tenant_id}:{user_id}"
-        state = self._memory.setdefault(
-            state_key,
-            {"events": [], "tx_count_total": 0.0, "amount_sum_total": 0.0, "last_tx_ts": None},
-        )
+        state = self._memory.get(state_key)
+        if state is None:
+            if len(self._memory) >= self.MAX_MEMORY_KEYS:
+                self._memory.popitem(last=False)
+            state = {
+                "events": [],
+                "tx_count_total": 0.0,
+                "amount_sum_total": 0.0,
+                "last_tx_ts": None,
+            }
+            self._memory[state_key] = state
+        else:
+            self._memory.move_to_end(state_key)
+
         events: list[tuple[float, float]] = state["events"]
 
         tx_count_1h = float(sum(1 for event_ts, _ in events if (ts - 3600) <= event_ts < ts))

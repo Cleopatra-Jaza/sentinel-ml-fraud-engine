@@ -20,12 +20,23 @@ from fastapi.security import APIKeyHeader
 from loguru import logger
 from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
+from sqlalchemy import text
 
 from src.api.bandit import BANDIT_EXPLORATION_DECISIONS_TOTAL, ExplorationPolicy
 from src.api.billing import TENANT_API_REQUESTS_TOTAL, BillingMeter
-from src.api.database import init_db, persist_analyst_feedback, persist_inference_audit_log
+from src.api.database import (
+    init_db,
+    persist_analyst_feedback,
+    persist_inference_audit_log,
+    session_scope,
+)
 from src.api.entity_graph import EntityGraphEngine
 from src.api.feature_store import OnlineFeatureStore
+from src.api.idempotency import (
+    IdempotencyGuard,
+    _json_to_response,
+    _response_to_json,
+)
 from src.api.outbox import AsyncAuditOutbox
 from src.api.predictor import FraudPredictor
 from src.api.rules import RuleEngine
@@ -51,9 +62,23 @@ from src.api.tenants import TenantConfig, TenantRateLimiter, TenantRegistry
 from src.features.engineering import ALL_MODEL_FEATURES
 from src.utils.config import load_config
 
+_JSONL_MAX_BYTES = 25 * 1024 * 1024  # 25 MB
+
+
+def _rotate_jsonl(path: Path) -> None:
+    """Rotate the JSONL audit file when it exceeds 25 MB."""
+    try:
+        if path.exists() and path.stat().st_size >= _JSONL_MAX_BYTES:
+            rotated = path.with_suffix(path.suffix + f".{int(time.time())}.rotated")
+            path.replace(rotated)
+    except Exception:
+        # Never let rotation failures break the hot path.
+        pass
+
 
 def _append_jsonl(path: Path, record: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_jsonl(path)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, default=str) + "\n")
 
@@ -253,10 +278,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.webhook_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="webhook")
     app.state.exploration_policy = ExplorationPolicy()
     app.state.audit_outbox = AsyncAuditOutbox(maxsize=2000, workers=1)
+    app.state.idempotency_guard = IdempotencyGuard(max_keys=10_000, ttl_seconds=86400)
 
     feature_store = OnlineFeatureStore(cfg.redis)
     await feature_store.connect()
     app.state.feature_store = feature_store
+    with contextlib.suppress(Exception):
+        app.state.idempotency_guard.bind_redis(feature_store.redis_client)
 
     entity_graph = EntityGraphEngine(cfg.redis)
     await entity_graph.connect()
@@ -279,6 +307,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.webhook_executor.shutdown(wait=False, cancel_futures=False)
         with contextlib.suppress(Exception):
             app.state.audit_outbox.close(drain=True)
+        with contextlib.suppress(Exception):
+            await app.state.idempotency_guard.close()
         await feature_store.close()
         await entity_graph.close()
         logger.info("FastAPI lifespan shutdown complete.")
@@ -604,6 +634,39 @@ async def health(request: Request) -> HealthResponse:
     )
 
 
+@app.get("/health/ready")
+async def health_ready(request: Request) -> dict[str, Any]:
+    """Deep readiness probe. Returns 503 if model artifacts are missing or DB is unreachable."""
+    predictor: FraudPredictor = request.app.state.predictor
+    if not predictor.is_loaded:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "not_ready",
+                "reason": "model artifacts not loaded",
+                "model_load_error": getattr(request.app.state, "model_load_error", None),
+            },
+        )
+
+    # Verify database connectivity.
+    session_factory = request.app.state.db_session_factory
+    if session_factory is not None:
+        try:
+            with session_scope(session_factory) as session:
+                session.execute(text("SELECT 1"))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "status": "not_ready",
+                    "reason": "database connectivity failed",
+                    "error": str(exc),
+                },
+            ) from exc
+
+    return {"status": "ready", "model_loaded": True, "model_name": predictor.model_name}
+
+
 def _graph_risk_reasons(graph_context: dict[str, Any]) -> list[RiskFactor]:
     reasons: list[RiskFactor] = []
     linked_users = int(graph_context.get("linked_users_on_device", 0) or 0)
@@ -676,6 +739,12 @@ async def _score_transaction(
     if not predictor.is_loaded:
         error = getattr(request.app.state, "model_load_error", "unknown error")
         raise HTTPException(status_code=503, detail=f"Model artifacts not loaded: {error}")
+
+    # ---- Idempotency guard: short-circuit duplicate transactions ----
+    idempotency_guard: IdempotencyGuard = request.app.state.idempotency_guard
+    cached = await idempotency_guard.get(tenant.tenant_id, payload.transaction_id)
+    if cached is not None:
+        return _json_to_response(cached)
 
     start = time.perf_counter()
     velocity_context = await feature_store.get_and_update_user_velocity(
@@ -810,6 +879,13 @@ async def _score_transaction(
         response.is_fraud,
         response.risk_level,
         response.latency_ms,
+    )
+
+    # Cache response for idempotency (24h TTL) so duplicates skip side-effects.
+    await idempotency_guard.set(
+        tenant.tenant_id,
+        payload.transaction_id,
+        _response_to_json(response),
     )
 
     return response

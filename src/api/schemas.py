@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+_MAX_FUTURE_SKEW_SECONDS = 300  # 5 minutes
 
 
 class TransactionRequest(BaseModel):
@@ -26,6 +28,18 @@ class TransactionRequest(BaseModel):
     distance_from_home_km: float = Field(ge=0.0)
     device_id: str = "DEV_UNKNOWN"
     ip_address: str = "0.0.0.0"
+
+    @field_validator("timestamp")
+    @classmethod
+    def _reject_future_skew(cls, value: datetime) -> datetime:
+        now = datetime.now(UTC)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=UTC)
+        if value > now + timedelta(seconds=_MAX_FUTURE_SKEW_SECONDS):
+            raise ValueError(
+                "timestamp is more than 5 minutes in the future; clock skew detected"
+            )
+        return value
 
 
 class RiskFactor(BaseModel):
