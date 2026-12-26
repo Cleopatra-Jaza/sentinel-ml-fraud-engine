@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+# ruff: noqa: E501
 import os
 
 os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "2")
@@ -14,7 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 # Ensure repository root is importable when launched via `streamlit run src/dashboard/app.py`.
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -119,11 +122,256 @@ def bootstrap_services() -> tuple[FraudPredictor, OnlineFeatureStore, TenantRegi
 
 def _risk_color(risk_level: str) -> str:
     return {
-        "LOW": "#22c55e",
-        "MEDIUM": "#f59e0b",
-        "HIGH": "#ef4444",
-        "CRITICAL": "#fb7185",
+        "LOW": "#00F5D4",
+        "MEDIUM": "#F5C451",
+        "HIGH": "#FF6B6B",
+        "CRITICAL": "#FF2A5F",
     }.get(risk_level, "#94a3b8")
+
+
+def _inject_luxury_css() -> None:
+    st.markdown(
+        """
+        <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=Inter:wght@400;500;600;700&display=swap');
+        :root {
+            --bg-0:#050811; --bg-1:#0B1120; --glass:rgba(17,25,40,0.65);
+            --glass-strong:rgba(17,25,40,0.82); --border:rgba(255,255,255,0.12);
+            --text:#E8EEF8; --muted:#9AA8BF; --cyan:#00F5D4; --gold:#D4AF37; --danger:#FF2A5F;
+        }
+        .stApp {
+            background:
+                radial-gradient(1200px 700px at 15% -10%, rgba(0,245,212,0.12), transparent 55%),
+                radial-gradient(900px 500px at 85% 0%, rgba(212,175,55,0.10), transparent 50%),
+                radial-gradient(circle at 50% 30%, #0B1120 0%, #050811 45%, #02040A 100%);
+            color: var(--text);
+            font-family: 'Inter', sans-serif;
+        }
+        .stApp header { background: transparent; }
+        .block-container { padding-top: 1.1rem; max-width: 1500px; }
+        h1,h2,h3,h4 { font-family:'Orbitron','Inter',sans-serif; letter-spacing:0.03em; color:#F4F7FB; }
+        p,label,.stCaption,[data-testid="stMarkdownContainer"] p { color: var(--muted); }
+
+        /* Glass KPI metric cards */
+        div[data-testid="stMetric"] {
+            background: var(--glass);
+            backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+            border: 1px solid var(--border); border-radius: 18px;
+            padding: 18px 18px 14px 18px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,245,212,0.04), 0 0 35px rgba(0,245,212,0.06);
+            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease, border-color 0.35s ease;
+            transform-style: preserve-3d;
+        }
+        div[data-testid="stMetric"]:hover {
+            transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
+            box-shadow: 0 18px 45px rgba(0,0,0,0.45), 0 0 0 1px rgba(0,245,212,0.18), 0 0 45px rgba(0,245,212,0.12);
+            border-color: rgba(0,245,212,0.28);
+        }
+        div[data-testid="stMetric"] label { color:#AAB7CC !important; font-weight:600; letter-spacing:0.02em; }
+        div[data-testid="stMetric"] [data-testid="stMetricValue"] { color:#F6FAFF !important; font-weight:700; }
+
+        /* Sidebar */
+        section[data-testid="stSidebar"] {
+            background: linear-gradient(180deg, rgba(10,16,30,0.92) 0%, rgba(5,8,17,0.96) 100%);
+            border-right: 1px solid rgba(255,255,255,0.08);
+            box-shadow: 10px 0 40px rgba(0,0,0,0.35);
+        }
+        section[data-testid="stSidebar"] .block-container { padding-top: 1.5rem; }
+        section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+        section[data-testid="stSidebar"] label { color:#C8D5E8; }
+
+        /* Inputs */
+        div[data-baseweb="select"] > div,
+        div[data-baseweb="input"] > div,
+        div[data-baseweb="base-input"] > div,
+        div[data-testid="stNumberInput"] input,
+        div[data-testid="stTextInput"] input {
+            background: rgba(10,18,32,0.72) !important;
+            border: 1px solid rgba(255,255,255,0.10) !important;
+            color: #ECF3FF !important; border-radius: 12px !important; backdrop-filter: blur(10px);
+        }
+        div[data-baseweb="select"] > div:hover,
+        div[data-testid="stTextInput"] input:hover,
+        div[data-testid="stNumberInput"] input:hover {
+            border-color: rgba(0,245,212,0.35) !important;
+            box-shadow: 0 0 0 1px rgba(0,245,212,0.15), 0 0 20px rgba(0,245,212,0.08);
+        }
+
+        /* Buttons */
+        .stButton > button {
+            background: linear-gradient(135deg, rgba(0,245,212,0.16), rgba(212,175,55,0.10));
+            color: #F2F8FF; border: 1px solid rgba(0,245,212,0.28); border-radius: 14px;
+            padding: 0.7rem 1.1rem; font-weight: 600; letter-spacing: 0.02em;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.28), 0 0 24px rgba(0,245,212,0.08);
+            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease, border-color 0.35s ease;
+            transform-style: preserve-3d;
+        }
+        .stButton > button:hover {
+            transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
+            border-color: rgba(0,245,212,0.55);
+            box-shadow: 0 14px 36px rgba(0,0,0,0.38), 0 0 35px rgba(0,245,212,0.18);
+            color:#FFFFFF;
+        }
+        .stButton > button[kind="primary"] {
+            background: linear-gradient(135deg, rgba(0,245,212,0.28), rgba(0,140,255,0.18));
+            border-color: rgba(0,245,212,0.55);
+        }
+
+        /* Tabs */
+        .stTabs [data-baseweb="tab-list"] {
+            gap: 8px; background: rgba(10,16,30,0.45); padding: 8px; border-radius: 16px;
+            border: 1px solid rgba(255,255,255,0.08); backdrop-filter: blur(12px);
+        }
+        .stTabs [data-baseweb="tab"] {
+            background: rgba(255,255,255,0.02); border-radius: 12px; color:#AFC0D8;
+            padding: 10px 16px; font-weight: 600;
+        }
+        .stTabs [aria-selected="true"] {
+            background: linear-gradient(135deg, rgba(0,245,212,0.18), rgba(212,175,55,0.10)) !important;
+            color:#F5FBFF !important; border: 1px solid rgba(0,245,212,0.25);
+            box-shadow: 0 0 24px rgba(0,245,212,0.10);
+        }
+
+        /* Expanders / alerts / json / plotly containers */
+        div[data-testid="stExpander"], div[data-testid="stAlert"], div[data-testid="stJson"] {
+            background: rgba(13,20,36,0.62) !important;
+            border: 1px solid rgba(255,255,255,0.10); border-radius: 16px;
+            backdrop-filter: blur(14px); box-shadow: 0 8px 28px rgba(0,0,0,0.25);
+        }
+        div[data-testid="stPlotlyChart"] {
+            background: rgba(13,20,36,0.55); border: 1px solid rgba(255,255,255,0.10);
+            border-radius: 18px; padding: 8px; backdrop-filter: blur(14px);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.28), 0 0 35px rgba(0,245,212,0.05);
+            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease;
+        }
+        div[data-testid="stPlotlyChart"]:hover {
+            transform: perspective(1000px) rotateX(1deg) rotateY(-1deg) translateY(-3px);
+            box-shadow: 0 18px 45px rgba(0,0,0,0.38), 0 0 45px rgba(0,245,212,0.10);
+        }
+
+        /* Risk badge / glass card */
+        .sentinel-glass-card {
+            background: rgba(17,25,40,0.65); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; padding: 1rem 1.1rem;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.35), 0 0 35px rgba(0,245,212,0.06);
+            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease; margin-bottom: 0.9rem;
+        }
+        .sentinel-glass-card:hover {
+            transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
+            box-shadow: 0 18px 45px rgba(0,0,0,0.45), 0 0 45px rgba(0,245,212,0.10);
+        }
+        .sentinel-risk-badge {
+            display:inline-block; margin-top:0.35rem; padding:0.35rem 0.9rem; border-radius:999px;
+            font-weight:800; letter-spacing:0.08em; font-family:'Orbitron',sans-serif;
+            backdrop-filter: blur(10px);
+            transition: transform 0.35s cubic-bezier(.2,.8,.2,1), box-shadow 0.35s ease;
+        }
+        .sentinel-risk-badge:hover { transform: perspective(1000px) rotateX(4deg) rotateY(-4deg) translateY(-3px) scale(1.02); }
+        .sentinel-kicker { color:#9AA8BF; font-size:0.78rem; text-transform:uppercase; letter-spacing:0.16em; }
+        .sentinel-subtle { color:#AAB8CD; font-size:0.85rem; }
+
+        /* Progress bar */
+        div[data-testid="stProgress"] > div > div {
+            background: linear-gradient(90deg, #00F5D4, #D4AF37, #FF2A5F);
+            box-shadow: 0 0 18px rgba(0,245,212,0.35);
+        }
+        div[data-testid="stProgress"] > div { background: rgba(255,255,255,0.08); border-radius: 999px; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _render_hero_header() -> None:
+    components.html(
+        """
+        <!DOCTYPE html><html><head><meta charset="utf-8"/>
+        <style>
+          html,body{margin:0;padding:0;background:transparent;overflow:hidden;font-family:Inter,Arial,sans-serif;}
+          #wrap{position:relative;height:340px;border-radius:24px;overflow:hidden;
+            background:
+              radial-gradient(900px 400px at 20% 10%, rgba(0,245,212,0.16), transparent 55%),
+              radial-gradient(700px 350px at 80% 20%, rgba(212,175,55,0.14), transparent 55%),
+              linear-gradient(135deg, rgba(8,14,28,0.95), rgba(3,6,14,0.98));
+            border:1px solid rgba(255,255,255,0.12);
+            box-shadow:0 20px 60px rgba(0,0,0,0.45), inset 0 0 0 1px rgba(0,245,212,0.06), 0 0 80px rgba(0,245,212,0.08);}
+          canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+          .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;padding:28px 34px;pointer-events:none;}
+          .glass-title{max-width:58%;padding:22px 26px;border-radius:20px;background:rgba(12,20,38,0.38);
+            border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+            box-shadow:0 10px 40px rgba(0,0,0,0.35), 0 0 40px rgba(0,245,212,0.08);}
+          .kicker{color:#8FEFE3;font-size:12px;letter-spacing:0.28em;text-transform:uppercase;margin-bottom:10px;font-weight:700;}
+          .title{margin:0;color:#F5FAFF;font-size:34px;line-height:1.1;font-weight:800;letter-spacing:0.06em;text-shadow:0 0 30px rgba(0,245,212,0.18);}
+          .title span{color:#00F5D4;}
+          .sub{margin-top:12px;color:#B8C7DB;font-size:13px;line-height:1.7;max-width:760px;}
+          .status{align-self:flex-start;margin-top:10px;padding:14px 16px;border-radius:16px;background:rgba(8,16,30,0.42);
+            border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(14px);color:#DCE8F7;min-width:220px;box-shadow:0 10px 30px rgba(0,0,0,0.25);}
+          .status .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#00F5D4;box-shadow:0 0 14px #00F5D4;margin-right:8px;vertical-align:middle;}
+          .status .label{font-size:11px;color:#9FB1C8;letter-spacing:0.16em;text-transform:uppercase;}
+          .status .value{margin-top:8px;font-size:14px;font-weight:700;color:#F3F8FF;}
+          .status .meta{margin-top:8px;font-size:11px;color:#AFC0D6;line-height:1.7;}
+          @media (max-width:900px){#wrap{height:360px;}.overlay{flex-direction:column;align-items:flex-start;gap:14px;}.glass-title{max-width:100%;}.title{font-size:26px;}.status{align-self:stretch;min-width:unset;}}
+        </style></head>
+        <body>
+          <div id="wrap">
+            <canvas id="c"></canvas>
+            <div class="overlay">
+              <div class="glass-title">
+                <div class="kicker">Sentinel Command Console</div>
+                <h1 class="title">SENTINEL AI <span>//</span> REAL-TIME FRAUD INTELLIGENCE</h1>
+                <div class="sub">Adaptive risk orchestration across transactions, devices, and fraud rings. Real-time scoring, analyst oversight, and tenant-aware controls in a unified glass command surface.</div>
+              </div>
+              <div class="status">
+                <div class="label"><span class="dot"></span>Live Mesh Status</div>
+                <div class="value">3D Threat Graph Active</div>
+                <div class="meta">Streaming signals • Entity linkage • Low-latency decisions</div>
+              </div>
+            </div>
+          </div>
+        <script>
+        (function(){
+          const canvas=document.getElementById('c'); const wrap=document.getElementById('wrap'); const ctx=canvas.getContext('2d');
+          let w=0,h=0,dpr=Math.min(window.devicePixelRatio||1,2),t=0,mx=0,my=0,tx=0,ty=0;
+          function resize(){const r=wrap.getBoundingClientRect(); w=Math.floor(r.width); h=Math.floor(r.height);
+            canvas.width=Math.floor(w*dpr); canvas.height=Math.floor(h*dpr); canvas.style.width=w+'px'; canvas.style.height=h+'px'; ctx.setTransform(dpr,0,0,dpr,0,0);}
+          window.addEventListener('resize',resize); resize();
+          wrap.addEventListener('mousemove',(e)=>{const r=wrap.getBoundingClientRect(); tx=((e.clientX-r.left)/r.width-0.5)*2; ty=((e.clientY-r.top)/r.height-0.5)*2;});
+          wrap.addEventListener('mouseleave',()=>{tx=0;ty=0;});
+          const N=90, pts=[];
+          for(let i=0;i<N;i++){const u=Math.random(),v=Math.random(),theta=2*Math.PI*u,phi=Math.acos(2*v-1),r=105+Math.random()*28;
+            pts.push({x:r*Math.sin(phi)*Math.cos(theta), y:r*Math.sin(phi)*Math.sin(theta), z:r*Math.cos(phi), p:Math.random()*Math.PI*2, s:0.6+Math.random()*1.6, kind:Math.random()<0.18?'risk':(Math.random()<0.5?'safe':'gold')});}
+          function rotY(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x*ca+p.z*sa,y:p.y,z:-p.x*sa+p.z*ca};}
+          function rotX(p,a){const ca=Math.cos(a),sa=Math.sin(a); return {x:p.x,y:p.y*ca-p.z*sa,z:p.y*sa+p.z*ca};}
+          function project(p,cx,cy,fov){const z=p.z+340,s=fov/z; return {x:cx+p.x*s,y:cy+p.y*s,s:s,z:z,qz:p.z};}
+          function drawShield(cx,cy,scale,alpha){ctx.save();ctx.translate(cx,cy);ctx.scale(scale,scale);ctx.beginPath();
+            ctx.moveTo(0,-110);ctx.lineTo(78,-72);ctx.lineTo(78,10);ctx.quadraticCurveTo(70,72,0,118);ctx.quadraticCurveTo(-70,72,-78,10);ctx.lineTo(-78,-72);ctx.closePath();
+            const grad=ctx.createLinearGradient(0,-120,0,120); grad.addColorStop(0,'rgba(0,245,212,'+(0.22*alpha)+')'); grad.addColorStop(0.5,'rgba(120,180,255,'+(0.08*alpha)+')'); grad.addColorStop(1,'rgba(212,175,55,'+(0.18*alpha)+')');
+            ctx.fillStyle=grad; ctx.fill(); ctx.strokeStyle='rgba(0,245,212,'+(0.55*alpha)+')'; ctx.lineWidth=2; ctx.shadowColor='rgba(0,245,212,0.8)'; ctx.shadowBlur=18; ctx.stroke();
+            ctx.shadowBlur=0; ctx.strokeStyle='rgba(255,255,255,'+(0.18*alpha)+')'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(0,-86);ctx.lineTo(58,-56);ctx.lineTo(58,10);ctx.quadraticCurveTo(52,58,0,92);ctx.quadraticCurveTo(-52,58,-58,10);ctx.lineTo(-58,-56);ctx.closePath(); ctx.stroke();
+            ctx.strokeStyle='rgba(240,250,255,'+(0.75*alpha)+')'; ctx.lineWidth=2.2; ctx.beginPath(); if(ctx.roundRect){ctx.roundRect(-20,-5,40,34,8);} else {ctx.rect(-20,-5,40,34);} ctx.stroke();
+            ctx.beginPath(); ctx.arc(0,-10,14,Math.PI,0); ctx.stroke(); ctx.beginPath(); ctx.arc(0,12,2.8,0,Math.PI*2); ctx.fillStyle='rgba(0,245,212,'+(0.9*alpha)+')'; ctx.fill(); ctx.restore();}
+          function frame(){t+=0.008; mx+=(tx-mx)*0.04; my+=(ty-my)*0.04; ctx.clearRect(0,0,w,h);
+            const cx=w*0.70, cy=h*0.52, fov=520;
+            const g=ctx.createRadialGradient(cx,cy,10,cx,cy,280); g.addColorStop(0,'rgba(0,245,212,0.10)'); g.addColorStop(0.45,'rgba(64,120,255,0.05)'); g.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle=g; ctx.fillRect(0,0,w,h);
+            for(let r=0;r<3;r++){const rad=130+r*28; ctx.beginPath(); ctx.ellipse(cx,cy+20,rad*1.15,rad*0.42,-0.25+mx*0.08,0,Math.PI*2); ctx.strokeStyle=r===1?'rgba(212,175,55,0.18)':'rgba(0,245,212,0.14)'; ctx.lineWidth=1; ctx.stroke();}
+            const projected=[]; const ry=t*0.55+mx*0.8, rx=-0.35+my*0.5;
+            for(const p of pts){let q=rotY(p,ry); q=rotX(q,rx); const pr=project(q,cx,cy,fov); projected.push({...p,...pr,qz:q.z});}
+            projected.sort((a,b)=>a.z-b.z);
+            for(let i=0;i<projected.length;i++){const a=projected[i]; for(let j=i+1;j<projected.length;j++){const b=projected[j]; const dx=a.x-b.x,dy=a.y-b.y,d=Math.sqrt(dx*dx+dy*dy); if(d<72){const alpha=(1-d/72)*0.22*(0.35+(a.s/620)); ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=(a.kind==='risk'||b.kind==='risk')?`rgba(255,42,95,${alpha})`:`rgba(0,245,212,${alpha})`; ctx.lineWidth=1; ctx.stroke();}}}
+            for(const p of projected){const pulse=0.6+0.4*Math.sin(t*2+p.p); const r=(1.2+p.s*0.8)*p.s*0.55; let color='0,245,212'; if(p.kind==='risk') color='255,42,95'; if(p.kind==='gold') color='212,175,55'; const alpha=0.35+0.55*((p.qz+140)/280);
+              ctx.beginPath(); ctx.arc(p.x,p.y,r+2.5*pulse,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.10*alpha})`; ctx.fill();
+              ctx.beginPath(); ctx.arc(p.x,p.y,r,0,Math.PI*2); ctx.fillStyle=`rgba(${color},${0.85*alpha})`; ctx.fill();}
+            drawShield(cx,cy,1.0+Math.sin(t*0.8)*0.01,1);
+            for(let i=0;i<10;i++){const px=(w*0.08)+((i*37)%(w*0.35))+Math.sin(t*0.8+i)*18; const py=(h*0.18)+((i*53)%(h*0.68))+Math.cos(t*0.6+i)*10; ctx.beginPath(); ctx.arc(px,py,1.6,0,Math.PI*2); ctx.fillStyle=i%3===0?'rgba(255,42,95,0.55)':'rgba(0,245,212,0.45)'; ctx.fill(); ctx.beginPath(); ctx.moveTo(px-30,py); ctx.lineTo(px,py); ctx.strokeStyle=i%3===0?'rgba(255,42,95,0.10)':'rgba(0,245,212,0.10)'; ctx.stroke();}
+            requestAnimationFrame(frame);
+          }
+          frame();
+        })();
+        </script></body></html>
+        """,
+        height=360,
+    )
 
 
 def _preset_values(name: str) -> dict:
@@ -221,10 +469,88 @@ def _score_local(
     return result
 
 
+def _render_risk_gauge(probability: float, risk_level: str) -> None:
+    color = _risk_color(risk_level)
+    value = max(0.0, min(100.0, float(probability) * 100.0))
+    fig = go.Figure(
+        go.Indicator(
+            mode="gauge+number",
+            value=value,
+            number={"suffix": "%", "font": {"size": 42, "color": "#F4FAFF", "family": "Orbitron"}},
+            title={"text": "Fraud Risk Gauge", "font": {"size": 16, "color": "#B9C9DD"}},
+            gauge={
+                "axis": {"range": [0, 100], "tickcolor": "#7F93AA", "tickfont": {"color": "#93A7BE"}},
+                "bar": {"color": color, "thickness": 0.28},
+                "bgcolor": "rgba(0,0,0,0)",
+                "borderwidth": 0,
+                "steps": [
+                    {"range": [0, 30], "color": "rgba(0,245,212,0.12)"},
+                    {"range": [30, 60], "color": "rgba(245,196,81,0.10)"},
+                    {"range": [60, 85], "color": "rgba(255,107,107,0.10)"},
+                    {"range": [85, 100], "color": "rgba(255,42,95,0.14)"},
+                ],
+                "threshold": {
+                    "line": {"color": "#D4AF37", "width": 3},
+                    "thickness": 0.8,
+                    "value": value,
+                },
+            },
+        )
+    )
+    fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=20, r=20, t=45, b=10),
+        height=290,
+        font={"color": "#DCE8F7", "family": "Inter"},
+    )
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
+def _render_shap_chart(reason_df: pd.DataFrame) -> None:
+    if reason_df.empty:
+        return
+    plot_df = reason_df.copy()
+    plot_df["abs_impact"] = plot_df["Impact Score"].abs()
+    plot_df = plot_df.sort_values("abs_impact", ascending=True)
+    colors = ["#FF2A5F" if v >= 0 else "#00F5D4" for v in plot_df["Impact Score"]]
+    fig = go.Figure(
+        go.Bar(
+            x=plot_df["Impact Score"],
+            y=plot_df["Feature"],
+            orientation="h",
+            marker=dict(
+                color=colors,
+                line=dict(color="rgba(255,255,255,0.18)", width=1),
+            ),
+            text=[f"{v:+.4f}" for v in plot_df["Impact Score"]],
+            textposition="outside",
+            textfont=dict(color="#EAF2FF", size=12),
+            hovertemplate="<b>%{y}</b><br>Impact: %{x:.6f}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=10, r=20, t=10, b=10),
+        height=320,
+        xaxis=dict(
+            title="Impact Score",
+            gridcolor="rgba(255,255,255,0.08)",
+            zerolinecolor="rgba(255,255,255,0.25)",
+            color="#B8C8DC",
+        ),
+        yaxis=dict(color="#DCE8F7"),
+        font={"color": "#DCE8F7", "family": "Inter"},
+    )
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+
 def _render_result(result: dict, tenant: Any) -> None:
     risk = result["risk_level"]
     color = _risk_color(risk)
     prob_pct = result["fraud_probability"] * 100
+    glow = "rgba(0,245,212,0.28)" if risk == "LOW" else "rgba(255,42,95,0.30)"
 
     st.subheader("Prediction")
     m1, m2, m3, m4 = st.columns(4)
@@ -233,15 +559,6 @@ def _render_result(result: dict, tenant: Any) -> None:
     m3.metric("Decision", "FRAUD" if result["is_fraud"] else "LEGIT")
     m4.metric("Decision Source", str(result.get("decision_source", "ML_ONNX")))
 
-    badge_style = (
-        "display:inline-block;margin-top:0.35rem;padding:0.25rem 0.7rem;"
-        "border-radius:999px;font-weight:700;"
-        f"color:{color};background:rgba(255,255,255,0.04);border:1px solid {color};"
-    )
-    card_style = (
-        "padding:0.75rem 1rem;border-radius:0.75rem;background:#111827;"
-        "border:1px solid #263043;margin-bottom:0.75rem;"
-    )
     tenant_threshold = (
         tenant.custom_threshold if tenant.custom_threshold is not None else "model default"
     )
@@ -249,19 +566,22 @@ def _render_result(result: dict, tenant: Any) -> None:
         "threshold=" + f"{result['threshold_used']:.3f}"
         + " | tenant_threshold=" + str(tenant_threshold)
     )
+    badge_style = (
+        f"color:{color};background:rgba(255,255,255,0.04);border:1px solid {color};"
+        f"box-shadow:0 0 20px {glow}, inset 0 0 12px rgba(255,255,255,0.03);"
+    )
     st.markdown(
         f"""
-        <div style="{card_style}">
-          <span style="color:#9ca3af;font-size:0.9rem;">Risk Tier</span><br/>
-          <span style="{badge_style}">{risk}</span>
-          <span style="color:#9ca3af;margin-left:0.75rem;font-size:0.85rem;">
-            {threshold_line}
-          </span>
+        <div class="sentinel-glass-card">
+          <div class="sentinel-kicker">Risk Tier</div>
+          <div class="sentinel-risk-badge" style="{badge_style}">{risk}</div>
+          <div class="sentinel-subtle" style="margin-top:0.75rem;">{threshold_line}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
+    _render_risk_gauge(result["fraud_probability"], risk)
     st.progress(min(max(result["fraud_probability"], 0.0), 1.0))
 
     st.markdown("#### User Velocity Context")
@@ -287,10 +607,16 @@ def _render_result(result: dict, tenant: Any) -> None:
                 reason = getattr(r, "reason", "")
             rows.append({"Feature": feature, "Impact Score": impact, "Reason": reason})
         reason_df = pd.DataFrame(rows)
-        chart_df = reason_df.set_index("Feature")[["Impact Score"]]
-        st.bar_chart(chart_df, horizontal=True)
+        _render_shap_chart(reason_df)
         for _, row in reason_df.iterrows():
-            st.write(f"- **{row['Feature']}** (`+{row['Impact Score']:.4f}`): {row['Reason']}")
+            impact = float(row["Impact Score"])
+            chip_color = "#FF2A5F" if impact >= 0 else "#00F5D4"
+            st.markdown(
+                f"<div class='sentinel-subtle' style='margin:0.25rem 0;'>"
+                f"<span style='color:{chip_color};font-weight:700;'>{row['Feature']}</span> "
+                f"(<code style='color:{chip_color};'>+{impact:.4f}</code>): {row['Reason']}</div>",
+                unsafe_allow_html=True,
+            )
     else:
         st.info("No positive risk contributors were returned for this transaction.")
 
@@ -626,11 +952,8 @@ def _tab_gateway(predictor: FraudPredictor, feature_store: OnlineFeatureStore, t
 def main() -> None:
     st.set_page_config(page_title="Sentinel Fraud SaaS Portal", page_icon="🛡️", layout="wide")
     _init_state()
-    st.title("🛡️ Sentinel Fraud Detection - Merchant SaaS Portal")
-    st.caption(
-        "Multi-tenant fraud scoring, analyst HITL review, usage metering, "
-        "and gateway webhook simulation."
-    )
+    _inject_luxury_css()
+    _render_hero_header()
 
     predictor, feature_store, registry, billing = bootstrap_services()
 
