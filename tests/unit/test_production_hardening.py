@@ -97,7 +97,7 @@ def test_negative_seconds_since_last_tx_clamped_to_zero():
     store._redis_connected = False
 
     ts = datetime(2025, 1, 1, 12, 0, tzinfo=UTC)
-    first = store._get_and_update_memory(
+    store._get_and_update_memory(
         tenant_id="t", user_id="u", ts=ts.timestamp(), amount=50.0
     )
     # Record a transaction in the past relative to the *next* call so the delta
@@ -209,7 +209,7 @@ def test_predict_idempotent_duplicate_transaction(monkeypatch):
     os.environ.setdefault("REDIS_PORT", "6399")
     from src.api.main import app
 
-    API_KEY = {"X-API-Key": "dev-secret-key"}
+    api_key = {"X-API-Key": "dev-secret-key"}
     base_ts = datetime(2025, 3, 1, 10, 0, tzinfo=UTC)
     payload = {
         "transaction_id": "TXN_IDEM_E2E",
@@ -224,11 +224,11 @@ def test_predict_idempotent_duplicate_transaction(monkeypatch):
     }
 
     with TestClient(app) as client:
-        r1 = client.post("/api/v1/predict", json=payload, headers=API_KEY)
+        r1 = client.post("/api/v1/predict", json=payload, headers=api_key)
         assert r1.status_code == 200, r1.text
         body1 = r1.json()
 
-        r2 = client.post("/api/v1/predict", json=payload, headers=API_KEY)
+        r2 = client.post("/api/v1/predict", json=payload, headers=api_key)
         assert r2.status_code == 200, r2.text
         body2 = r2.json()
 
@@ -242,7 +242,7 @@ def test_predict_rejects_future_timestamp(monkeypatch):
     os.environ.setdefault("REDIS_PORT", "6399")
     from src.api.main import app
 
-    API_KEY = {"X-API-Key": "dev-secret-key"}
+    api_key = {"X-API-Key": "dev-secret-key"}
     future = (datetime.now(UTC) + timedelta(minutes=6)).isoformat()
     payload = {
         "transaction_id": "TXN_FUTURE",
@@ -257,5 +257,5 @@ def test_predict_rejects_future_timestamp(monkeypatch):
     }
 
     with TestClient(app) as client:
-        resp = client.post("/api/v1/predict", json=payload, headers=API_KEY)
+        resp = client.post("/api/v1/predict", json=payload, headers=api_key)
         assert resp.status_code == 422, resp.text
